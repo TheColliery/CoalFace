@@ -7,9 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validateConfig } from './lib/config-schema.mjs';
-import { stripJsonc } from './lib/jsonc.mjs';
-import { DESC_CAP, descriptionCapCheck } from './lib/desc-cap.mjs';
+// 30a class (ii): the scripts/lib/ modules are imported inside the try of the check that consumes them (node/runtime.md section 1). A static
+// import here is a link-time failure: no FAIL line and no summary.
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let fails = 0;
@@ -82,6 +81,7 @@ if (fs.existsSync(commandsDir)) {
 }
 for (const [label, p, isSkill] of descTargets) {
   try {
+    const { DESC_CAP, descriptionCapCheck } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'desc-cap.mjs')).href);
     const text = fs.readFileSync(p, 'utf8');
     const { len, over } = descriptionCapCheck(text);
     if (isSkill && len === 0) fail(`${label}: frontmatter description missing/unparsed`);
@@ -94,6 +94,7 @@ for (const [label, p, isSkill] of descTargets) {
 // CoalLedger shipped one at 1067 before a human eye caught it. plugin.json is plain JSON, not
 // frontmatter, so read the field directly; same DESC_CAP constant, never redefined.
 try {
+  const { DESC_CAP } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'desc-cap.mjs')).href);
   let pjRaw = fs.readFileSync(path.join(repo, '.claude-plugin', 'plugin.json'), 'utf8');
   if (pjRaw.charCodeAt(0) === 0xFEFF) pjRaw = pjRaw.slice(1);
   const pj = JSON.parse(pjRaw);
@@ -105,7 +106,10 @@ try {
 
 console.log('config (factory vs schema):');
 try {
-  let c = fs.readFileSync(path.join(repo, 'platform-configs', '.coalface.json'), 'utf8');
+  const { readConfigBounded } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'repo-fs.mjs')).href);
+  const { stripJsonc } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'jsonc.mjs')).href);
+  const { validateConfig } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'config-schema.mjs')).href);
+  let c = readConfigBounded(path.join(repo, 'platform-configs', '.coalface.json'));
   if (c.charCodeAt(0) === 0xFEFF) c = c.slice(1);
   const cfg = JSON.parse(stripJsonc(c));
   const errors = validateConfig(cfg);
@@ -215,6 +219,7 @@ console.log('pointer drift (CWK-079):');
 try {
   const { checkPointers, deriveIgnoredRoots, DEFAULT_SURFACE_PLAN, collectSurfaces, applyCheckIgnoreProbe, PROBE_SUFFIX } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'pointer-check.mjs')).href);
   const { AGENT_DIR_ORDER } = await import(pathToFileURL(path.join(repo, 'hooks', 'coalface-conductor.js')).href);
+  const { GIT_CHILD_TIMEOUT_MS, classifyGitFailure, GitDeadlineError } = await import(pathToFileURL(path.join(repo, 'scripts', 'lib', 'git-deadline.mjs')).href);
   const { execFileSync, spawnSync } = await import('node:child_process');
   // CWK-133 / CWK-136: every git child here takes its env from gitEnv() alone (R14 b1 L1: GIT_INDEX_FILE stays inherited, so a partial commit is read as made) (the census below enforces it).
   // Dynamic, inside this block (node/runtime.md section 1): an absent lib is a named crash line, never a link-time crash.
@@ -228,16 +233,24 @@ try {
   // so this degrade path is exercised on every test run, not just a hypothetical.
   let trackedList = null;
   let gitWhy = '';
+  let gitFail = '';
   try {
     // stderr SWALLOWED, not inherited: without this, `fatal: not a git repository` prints
     // above the gate's own line and reads as a crash rather than a degrade.
-    trackedList = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: gitEnv() }).trim().split('\n').filter(Boolean);
+    // 30a (i): the deadline is named, never read as "not a git repository": a timeout is a FAIL with its own cause.
+    trackedList = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: gitEnv(), timeout: GIT_CHILD_TIMEOUT_MS }).trim().split('\n').filter(Boolean);
   } catch (e) {
-    // Keyed on e.code per node/runtime.md §7 (error.code is stable, error.message is not).
-    gitWhy = e && e.code === 'ENOENT' ? 'git is not installed here' : 'this directory is not a git repository';
+    // Keyed on e.code per node/runtime.md §7 (error.code is stable, error.message is not); the verdict lives in git-deadline.mjs.
+    const verdict = classifyGitFailure(e);
+    if (verdict.kind === 'missing-git') gitWhy = 'git is not installed here';
+    else if (verdict.kind === 'not-a-repository') gitWhy = 'this directory is not a git repository';
+    else if (verdict.kind === 'deadline') gitFail = `git ls-files did not answer within ${GIT_CHILD_TIMEOUT_MS} ms (a deadline or a signal, not a missing repository)`;
+    else gitFail = `git ls-files exited ${verdict.status === null ? 'without a status' : verdict.status}, which is not a repository status: the tracked files cannot be listed`;
     trackedList = null;
   }
-  if (trackedList === null) {
+  if (gitFail) {
+    fail(`pointer drift NOT CHECKED: ${gitFail}`);
+  } else if (trackedList === null) {
     console.log(`  --   pointer drift NOT CHECKED: ${gitWhy}, and "reachable from a clone" is a question only git can answer`);
   } else {
     const tracked = new Set(trackedList);
@@ -319,7 +332,7 @@ try {
         toProbe: roots,
         probeSuffix: PROBE_SUFFIX,
         fail: (msg) => { checkIgnoreFailed = true; fail(msg); },
-        runCheckIgnore: (input) => spawnSync('git', ['check-ignore', '--stdin'], { cwd: repo, encoding: 'utf8', input, env: gitEnv() }),
+        runCheckIgnore: (input) => spawnSync('git', ['check-ignore', '--stdin'], { cwd: repo, encoding: 'utf8', input, env: gitEnv(), timeout: GIT_CHILD_TIMEOUT_MS }),
       })],
     });
 
@@ -339,11 +352,14 @@ try {
       // NAMED SKIP is above), so the check needs no fallback of its own. gitEnv() keeps GIT_INDEX_FILE, a harmless read here.
       // 05a F1: CI checks out depth 1 with no tags, so a tag can be absent from the clone; the gate then names a SKIP instead of
       // blaming the author's path. `rev-parse --verify` answers by exit status only.
+      // 30a (i): a deadline THROWS (GitDeadlineError), so the gate reports 'pointer drift NOT CHECKED' as a FAIL; it never reaches the tag SKIP below.
       tagExists: (tag) => {
-        try { execFileSync('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}`], { cwd: repo, stdio: 'ignore', timeout: 30000, env: gitEnv() }); return true; } catch { return false; }
+        try { execFileSync('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}`], { cwd: repo, stdio: 'ignore', timeout: GIT_CHILD_TIMEOUT_MS, env: gitEnv() }); return true; }
+        catch (e) { if (classifyGitFailure(e).kind === 'deadline') throw new GitDeadlineError(`rev-parse refs/tags/${tag}`); return false; }
       },
       tagFileExists: (tag, p) => {
-        try { execFileSync('git', ['cat-file', '-e', `${tag}:${p}`], { cwd: repo, stdio: 'ignore', timeout: 30000, env: gitEnv() }); return true; } catch { return false; }
+        try { execFileSync('git', ['cat-file', '-e', `${tag}:${p}`], { cwd: repo, stdio: 'ignore', timeout: GIT_CHILD_TIMEOUT_MS, env: gitEnv() }); return true; }
+        catch (e) { if (classifyGitFailure(e).kind === 'deadline') throw new GitDeadlineError(`cat-file -e ${tag}:${p}`); return false; }
       },
     });
 
@@ -368,7 +384,11 @@ try {
     }
     if (!hardP.length) ok('every path this room points at resolves to a TRACKED file — sections and symbols are NOT checked, see scripts/lib/pointer-check.mjs');
   }
-} catch (e) { fail(`pointer drift check crashed: ${e.message}`); }
+} catch (e) {
+  // 30a (i): a git deadline the callbacks threw is NOT CHECKED with its own cause; only an unexpected throw is a crash.
+  if (e && e.code === 'GIT_DEADLINE') fail(`pointer drift NOT CHECKED: ${e.message}`);
+  else fail(`pointer drift check crashed: ${e.message}`);
+}
 
 // CWK-133 / CWK-136 / 09a: the git-spawn census proves SAFETY, not presence. Every git child under scripts/ and hooks/ takes its env from gitEnv() or
 // gitTestEnv() imported by that name from scripts/lib/git-env.mjs, or from a literal of named keys (scripts/lib/git-env-census.mjs is the shared canon

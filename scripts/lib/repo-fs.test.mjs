@@ -226,7 +226,8 @@ test('writeFileAtomic: a NEW file keeps the default creation mode (no restrictiv
 test('writeFileAtomic writes the whole buffer even when a single writeSync would write short', (t) => {
   const { root } = layout(t);
   const f = path.join(root, 'a.json');
-  const content = 'x'.repeat(4096);
+  // 29sj t229-a: non-repeating bytes, so a loop that re-writes an earlier part cannot leave the same file behind.
+  const content = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 251));
   const realWrite = fs.writeSync;
   let shorted = 0;
   fs.writeSync = (fd, buf, ...rest) => {
@@ -237,7 +238,8 @@ test('writeFileAtomic writes the whole buffer even when a single writeSync would
   t.after(() => { fs.writeSync = realWrite; });
   writeFileAtomic(f, content);
   fs.writeSync = realWrite;
-  assert.equal(fs.readFileSync(f, 'utf8').length, 4096, 'the file holds a truncated write');
+  assert.ok(shorted > 1, 'the short write was reached and the loop wrote the rest');
+  assert.equal(Buffer.compare(fs.readFileSync(f), content), 0, 'the file is not the buffer written: at least one byte differs');
 });
 
 // The mode legs above skip where the volume keeps no POSIX bits (this box is Windows). These stub legs run EVERYWHERE: fs.fchmodSync records the mode it is asked to set, so the
@@ -301,4 +303,22 @@ test('writeFileAtomic: a refused fchmod does not stop the write: the file is rep
   assert.equal(calls, 1, 'the stub was not reached (the file has no mode to apply)');
   assert.equal(fs.readFileSync(f, 'utf8'), 'new');
   assert.deepEqual(fs.readdirSync(root), ['a.json'], 'a temp was left');
+});
+
+// ---------------------------------------------------------------- 30a class (iv): a temp this write could not remove is NAMED in the refusal
+// A leftover temp is the user's own file to find. When the rename fails AND the cleanup fails too, the refusal says where the temp is, never a silent leftover.
+test('30a (iv): writeFileAtomic names the temp it could not remove (rename EPERM, unlink EBUSY); the target keeps its old bytes', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-fs-30a-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'config.json');
+  fs.writeFileSync(target, 'old\n');
+  const temp = `${target}.coalface-tmp-${process.pid}`;
+  t.mock.method(fs, 'renameSync', () => { const e = new Error('EPERM: operation not permitted, rename'); e.code = 'EPERM'; throw e; });
+  t.mock.method(fs, 'unlinkSync', () => { const e = new Error('EBUSY: resource busy or locked, unlink'); e.code = 'EBUSY'; throw e; });
+  let thrown = null;
+  try { writeFileAtomic(target, 'new\n'); } catch (e) { thrown = e; }
+  assert.ok(thrown instanceof RepoWriteRefused, 'the write must refuse');
+  assert.ok(thrown.message.includes(temp), `the refusal does not name the leftover temp: ${thrown.message}`);
+  assert.match(thrown.message, /EBUSY/);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'old\n');
 });

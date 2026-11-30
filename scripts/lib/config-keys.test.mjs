@@ -268,3 +268,16 @@ test('F1: a BLIND_KEYS declaration citing key-table coverage FAILs when no key t
   });
   assert.match(fails(out).join(' '), /cites coverage that does not exist/);
 });
+
+// ---------------------------------------------------------------- 30a R-036: the FAIL lines sort by code unit, never by locale
+// The gate prints one FAIL per unresolved token, in an order that must not depend on the machine's locale (node/runtime.md section 9). Under a
+// locale collation `alphaKey` sorts before `aZeta`; under code units `aZeta` (the 'Z' is 0x5A) sorts first. The test pins the code-unit order.
+test('30a R-036: unresolved tokens are reported in code-unit order (aZeta before alphaKey), never in locale order', () => {
+  const out = checkConfigKeys({
+    ...BASE, mdFiles: ['d.md'], read: mk({ 'd.md': 'the `alphaKey` config key and the `aZeta` config key' }),
+  });
+  const f = fails(out);
+  assert.equal(f.length, 2);
+  assert.match(f[0], /aZeta/);
+  assert.match(f[1], /alphaKey/);
+});

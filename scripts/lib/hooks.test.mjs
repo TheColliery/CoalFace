@@ -425,6 +425,78 @@ test('case 21: AG a pre-planted SYMLINK at the marker subdir -> fail-closed sile
   }
 });
 
+// 29cv: an existing marker folder is trusted only when this user owns it and no other user can write it. The stat fields
+// come from a preload, so the decision (not the filesystem) is the subject and it is witnessed on every platform; the
+// real-filesystem leg below runs where the volume honors POSIX mode bits (probed, never by platform).
+const STAT_PRELOAD = [
+  "const fs = require('node:fs');",
+  "const path = require('node:path');",
+  "const want = path.resolve(process.env.CF_TEST_STAT_DIR);",
+  "const realLstat = fs.lstatSync;",
+  "fs.lstatSync = function (p, o) {",
+  "  const st = realLstat.call(fs, p, o);",
+  "  if (typeof p !== 'string' || path.resolve(p) !== want) return st;",
+  "  const uid = Number(process.env.CF_TEST_STAT_UID), mode = Number(process.env.CF_TEST_STAT_MODE);",
+  "  return new Proxy(st, { get: (t, k) => (k === 'uid' ? uid : k === 'mode' ? mode : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });",
+  "};",
+  "process.getuid = () => 0;",
+].join('\n');
+function runWithStat(s, { uid, mode }) {
+  const dir = path.join(s.tmp, 'coalface');
+  fs.mkdirSync(dir, { recursive: true });
+  const preload = path.join(s.home, 'stat-preload.cjs');
+  fs.writeFileSync(preload, STAT_PRELOAD);
+  return spawnSync(process.execPath, ['--require', preload, AG_HOOK], {
+    cwd: s.cwd,
+    env: { ...process.env, HOME: s.home, USERPROFILE: s.home, TEMP: s.tmp, TMP: s.tmp, TMPDIR: s.tmp, CLAUDE_CONFIG_DIR: '',
+      CF_TEST_STAT_DIR: dir, CF_TEST_STAT_UID: String(uid), CF_TEST_STAT_MODE: String(mode) },
+    input: agEvent({ session_id: 'sess-29cv' }),
+    encoding: 'utf8',
+    timeout: 20000,
+  });
+}
+test('29cv: AG marker folder owned by another user is refused: no marker, no directive', () => {
+  const s = agSandbox();
+  try {
+    const r = runWithStat(s, { uid: 4242, mode: 0o40700 });
+    assertGraceful(r);
+    assert.strictEqual(r.stdout, '', 'a folder another user owns -> refused, no emit');
+    assert.strictEqual(markersIn(s.tmp).length, 0, 'no marker written into a folder another user owns');
+  } finally { clean(s.home); }
+});
+test('29cv: AG marker folder another user can write (group or other write bit) is refused', () => {
+  const s = agSandbox();
+  try {
+    const r = runWithStat(s, { uid: 0, mode: 0o40777 });
+    assertGraceful(r);
+    assert.strictEqual(r.stdout, '', 'a group- or world-writable folder -> refused, no emit');
+    assert.strictEqual(markersIn(s.tmp).length, 0, 'no marker written into a writable folder');
+  } finally { clean(s.home); }
+});
+test('29cv: AG marker folder owned by this user and private (0700) still writes the marker and emits once', () => {
+  const s = agSandbox();
+  try {
+    const r = runWithStat(s, { uid: 0, mode: 0o40700 });
+    assertGraceful(r);
+    assert.ok(r.stdout.includes('injectSteps'), 'the directive is emitted for a folder this user owns privately');
+    assert.strictEqual(markersIn(s.tmp).length, 1, 'one marker written');
+  } finally { clean(s.home); }
+});
+test('29cv: AG marker folder this user made world-writable is refused where the volume honors POSIX mode bits', (t) => {
+  if (typeof process.getuid !== 'function') { t.skip('no POSIX owner on this platform: the owner and mode check is not in force'); return; }
+  const s = agSandbox();
+  try {
+    const dir = path.join(s.tmp, 'coalface');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.chmodSync(dir, 0o777);
+    if ((fs.statSync(dir).mode & 0o777) !== 0o777) { t.skip('this volume does not honor POSIX mode bits: cannot exercise a writable folder'); return; }
+    const r = agRun(s, agEvent({ session_id: 'sess-29cv-real' }));
+    assertGraceful(r);
+    assert.strictEqual(r.stdout, '', 'a world-writable marker folder -> refused, no emit');
+    assert.strictEqual(markersIn(s.tmp).length, 0, 'no marker written into a world-writable folder');
+  } finally { clean(s.home); }
+});
+
 // CWK-122: the marker is created with { flag: 'wx', mode: 0o600 } (adopted from
 // CoalMine's coalmine-conductor.js, same shape). Mode bits are a VOLUME property, never
 // a platform one (node/runtime.md §4 -- "never key case-folding on process.platform",
@@ -460,6 +532,164 @@ test('case 22a: AG marker file is created with mode 0600 on a volume that honors
     const mode = fs.statSync(path.join(markerDir, markerFile)).mode & 0o777;
     assert.strictEqual(mode, 0o600, `marker mode must be 0600, got ${mode.toString(8)}`);
   } finally { clean(s.home); }
+});
+
+// ---------------------------------------------------------------------------
+// 29eo PART 1: the AG hook wrote one marker per conversation and nothing removed one. A sweep of the hook's OWN markers older than 7 days runs when the hook has just
+// created a NEW marker. Every guard of the sweep has a test that fails when that guard alone is removed; the parent-folder check was dropped (see the return): with
+// readdir names and an lstat that excludes links it cannot fire in one process.
+// ---------------------------------------------------------------------------
+const DAY_MS = 24 * 60 * 60 * 1000;
+const agRequire = createRequire(import.meta.url);
+const AG = agRequire(AG_HOOK); // a require runs nothing (the hook's require.main gate)
+
+// ONE sandbox folder for TEMP, TMP, TMPDIR, HOME and USERPROFILE; the CLAUDE_* variables removed. The marker folder is <root>/coalface.
+function oneSandbox() {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cf-29eo-')));
+  const cwd = path.join(root, 'ws');
+  fs.mkdirSync(cwd);
+  return { root, cwd, markers: path.join(root, 'coalface') };
+}
+// The hook as Antigravity starts it per model call: a PreInvocation payload with the conversation id and the workspace.
+function runAg(s, conversationId) {
+  const env = { ...process.env, HOME: s.root, USERPROFILE: s.root, TEMP: s.root, TMP: s.root, TMPDIR: s.root, CLAUDE_CONFIG_DIR: '' };
+  for (const k of ['CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA']) delete env[k];
+  return spawnSync(process.execPath, [AG_HOOK, 'PreInvocation'], {
+    cwd: s.cwd,
+    env,
+    input: JSON.stringify({ hook_event_name: 'PreInvocation', conversationId, workspacePaths: [s.cwd] }),
+    encoding: 'utf8',
+    timeout: 20000,
+  });
+}
+function plant(s, name, { ageDays = 0, body = '' } = {}) {
+  fs.mkdirSync(s.markers, { recursive: true, mode: 0o700 });
+  const p = path.join(s.markers, name);
+  fs.writeFileSync(p, body);
+  if (ageDays) {
+    const t = (Date.now() - ageDays * DAY_MS) / 1000;
+    fs.utimesSync(p, t, t);
+  }
+  return p;
+}
+function listing(dir) {
+  try { return fs.readdirSync(dir).sort(); } catch { return []; }
+}
+function oldLink(p, ageDays) {
+  const t = (Date.now() - ageDays * DAY_MS) / 1000;
+  fs.lutimesSync(p, t, t); // the link's own time, not its target's
+}
+function unlinkIfLink(p) {
+  try { if (fs.lstatSync(p).isSymbolicLink()) fs.unlinkSync(p); } catch { /* absent */ }
+}
+
+test('29eo: AG two conversations: only the marker older than 7 days goes; the foreign file, the folder and the young marker stay (the whole listing, not one path)', () => {
+  const s = oneSandbox();
+  try {
+    plant(s, 'ag-conductor-aaaa1.marker', { ageDays: 8 });
+    plant(s, 'ag-conductor-bbbb2.marker', { ageDays: 1 });
+    plant(s, 'notes.txt', { ageDays: 8, body: 'foreign' });
+    fs.mkdirSync(path.join(s.markers, 'ag-conductor-cccc3.marker')); // a folder named like a marker
+    const before = listing(s.markers);
+    const markerA = `ag-conductor-${hashKey('conv-A')}.marker`;
+    const markerB = `ag-conductor-${hashKey('conv-B')}.marker`;
+
+    const rA = runAg(s, 'conv-A');
+    assertGraceful(rA);
+    const expA = before.filter((n) => n !== 'ag-conductor-aaaa1.marker').concat(markerA).sort();
+    assert.deepStrictEqual(listing(s.markers), expA, 'after conversation A');
+    assert.ok(JSON.parse(rA.stdout.trim()).injectSteps, 'stdout is the directive JSON only');
+
+    const rB = runAg(s, 'conv-B');
+    assertGraceful(rB);
+    assert.deepStrictEqual(listing(s.markers), expA.concat(markerB).sort(), 'after conversation B');
+    assert.ok(JSON.parse(rB.stdout.trim()).injectSteps, 'stdout is the directive JSON only');
+  } finally { clean(s.root); }
+});
+
+test('29eo: AG a link named like a marker is never removed and its target stays (probed; skipped visibly where the box cannot make a file link)', (t) => {
+  const s = oneSandbox();
+  const outside = path.join(s.root, 'outside.txt');
+  fs.writeFileSync(outside, 'keep me');
+  fs.mkdirSync(s.markers, { recursive: true, mode: 0o700 });
+  const link = path.join(s.markers, 'ag-conductor-dddd4.marker');
+  try {
+    try { fs.symlinkSync(outside, link, 'file'); } catch (e) { t.skip(`a file link cannot be made here (${e.code}): the link leg is not measured on this box`); return; }
+    oldLink(link, 8);
+    const r = runAg(s, 'conv-link');
+    assertGraceful(r);
+    assert.ok(listing(s.markers).includes('ag-conductor-dddd4.marker'), 'the link stays');
+    assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'keep me', 'the target stays');
+  } finally { unlinkIfLink(link); clean(s.root); }
+});
+
+test('29eo: AG a second run of the same conversation sweeps nothing (the sweep runs only when the hook created a NEW marker)', () => {
+  const s = oneSandbox();
+  try {
+    assertGraceful(runAg(s, 'conv-same'));
+    plant(s, 'ag-conductor-eeee5.marker', { ageDays: 8 });
+    const r = runAg(s, 'conv-same');
+    assertGraceful(r);
+    assert.ok(listing(s.markers).includes('ag-conductor-eeee5.marker'), 'a stale marker survives a run that created no marker');
+  } finally { clean(s.root); }
+});
+
+test('29eo sweep (name guard): a regular file that does not match the marker name stays, however old; a marker-named file older than 7 days goes', () => {
+  const s = oneSandbox();
+  try {
+    plant(s, 'notes.txt', { ageDays: 30 });
+    plant(s, 'ag-conductor-XYZ.marker', { ageDays: 30 }); // not the lowercase base-36 alphabet hashKey writes
+    plant(s, 'ag-conductor-abc123.marker.bak', { ageDays: 30 });
+    plant(s, 'ag-conductor-abc123.marker', { ageDays: 30 });
+    AG.sweepStaleMarkers(s.markers, Date.now());
+    assert.deepStrictEqual(listing(s.markers), ['ag-conductor-XYZ.marker', 'ag-conductor-abc123.marker.bak', 'notes.txt']);
+  } finally { clean(s.root); }
+});
+
+test('29eo sweep (age guard): a marker younger than 7 days stays; one older than 7 days goes', () => {
+  const s = oneSandbox();
+  try {
+    plant(s, 'ag-conductor-young1.marker', { ageDays: 1 });
+    plant(s, 'ag-conductor-old001.marker', { ageDays: 8 });
+    AG.sweepStaleMarkers(s.markers, Date.now());
+    assert.deepStrictEqual(listing(s.markers), ['ag-conductor-young1.marker']);
+  } finally { clean(s.root); }
+});
+
+test('29eo sweep (regular-file guard): a link named like a marker is not removed, its target stays (probed; skipped visibly where the box cannot make a file link)', (t) => {
+  const s = oneSandbox();
+  const outside = path.join(s.root, 'outside.txt');
+  fs.writeFileSync(outside, 'keep me');
+  fs.mkdirSync(s.markers, { recursive: true, mode: 0o700 });
+  const link = path.join(s.markers, 'ag-conductor-ffff6.marker');
+  try {
+    try { fs.symlinkSync(outside, link, 'file'); } catch (e) { t.skip(`a file link cannot be made here (${e.code}): the regular-file guard is not measured on this box`); return; }
+    oldLink(link, 8);
+    AG.sweepStaleMarkers(s.markers, Date.now());
+    assert.ok(listing(s.markers).includes('ag-conductor-ffff6.marker'), 'the link stays');
+    assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'keep me', 'the target stays');
+  } finally { unlinkIfLink(link); clean(s.root); }
+});
+
+test('29eo sweep (folder guard): a link to a folder holding a stale marker is not swept through (probed; skipped visibly where the box cannot make a folder link)', (t) => {
+  const s = oneSandbox();
+  const elsewhere = path.join(s.root, 'elsewhere');
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, 'ag-conductor-gggg7.marker'), '');
+  const t8 = (Date.now() - 8 * DAY_MS) / 1000;
+  fs.utimesSync(path.join(elsewhere, 'ag-conductor-gggg7.marker'), t8, t8);
+  const dirLink = path.join(s.root, 'coalface-link');
+  try {
+    try { fs.symlinkSync(elsewhere, dirLink, 'junction'); } catch (e) { t.skip(`a folder link cannot be made here (${e.code}): the folder guard is not measured on this box`); return; }
+    AG.sweepStaleMarkers(dirLink, Date.now());
+    assert.deepStrictEqual(listing(elsewhere), ['ag-conductor-gggg7.marker'], 'the folder behind the link is untouched');
+  } finally {
+    // a folder link: unlink on POSIX; a Windows junction refuses unlink, so rmdir (the link only, never its target)
+    if (fs.lstatSync(dirLink, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      try { fs.unlinkSync(dirLink); } catch { fs.rmdirSync(dirLink); }
+    }
+    clean(s.root);
+  }
 });
 
 // The CURRENT documented AG payload shape (re-derived 2026-07-23): common fields are
@@ -1656,4 +1886,52 @@ test('17c (a): refusalReason names "not a folder" for ENOTDIR, keeps "unreadable
     throwing('ELOOP');
     assert.strictEqual(refusalReason('x'), 'it resolves outside its folder');
   } finally { fs.realpathSync.native = real; }
+});
+
+// Size bound: a project config over 1 MiB is not read. The file names a floor of 5, so a read would show
+// ">= 5 units"; the default floor 4 showing instead proves the oversize file was refused, and no UNREADABLE line
+// is written for it (the refusal is silent, like any unreadable-but-not-denied read).
+test('case 67: a project config over 1 MiB is read as the defaults, silently (the floor it names is not honoured)', () => {
+  const { home, cwd } = sandbox();
+  try {
+    muteUpdate(home);
+    const target = path.join(cwd, '.claude', 'coal', 'coalface.json');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify({ autoFanoutFloor: 5 }).padEnd(1024 * 1024 + 1, ' '), 'utf8');
+    const r = run(cwd, home);
+    assertGraceful(r);
+    assert.deepStrictEqual(linesStarting(r.stdout, 'UNREADABLE:'), [], 'an oversize config is refused silently, not reported as unreadable');
+    assert.match(r.stdout, />= 4 units/, 'the oversize config contributes nothing: the default floor 4 stands, not the 5 it names');
+  } finally { clean(home, cwd); }
+});
+
+// ---------------------------------------------------------------- 30a class (v): the update stamp is written through a temp and renamed, never in place
+// (a) A symlink planted at the live stamp path must not carry the write to its victim: the victim keeps its bytes and the stamp becomes a regular file.
+test('30a (v): a symlink planted at the update stamp leaves its victim untouched, and the stamp is a regular file afterwards', (t) => {
+  const s = sandbox();
+  t.after(() => clean(s.home));
+  const victim = path.join(s.home, 'victim.txt');
+  fs.writeFileSync(victim, 'VICTIM\n');
+  const stamp = stampPath(s.home);
+  fs.mkdirSync(path.dirname(stamp), { recursive: true });
+  try { fs.symlinkSync(victim, stamp); } catch (e) { t.skip(`symlink capability not available here (${e.code})`); return; }
+  run(s.cwd, s.home);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'VICTIM\n', 'the stamp write reached the planted link\'s target');
+  assert.equal(fs.lstatSync(stamp).isSymbolicLink(), false, 'the stamp path is still a link');
+  assert.ok(fs.lstatSync(stamp).isFile(), 'the stamp is not a regular file afterwards');
+});
+
+// (b) An in-place rewrite keeps the stamp's file identity; a temp renamed over it gets a new one. A stale stamp (0, so the check is due) is replaced,
+// and its identity must change. Observed by inode, not by a preload: a --require preload stops the due branch from running at all (measured 2026-11-30).
+test('30a (v): the update stamp is replaced by a rename, never rewritten in place (its file identity changes)', (t) => {
+  const s = sandbox();
+  t.after(() => clean(s.home));
+  const stamp = stampPath(s.home);
+  fs.mkdirSync(path.dirname(stamp), { recursive: true });
+  fs.writeFileSync(stamp, '0');
+  const before = fs.statSync(stamp).ino;
+  run(s.cwd, s.home);
+  assert.ok(fs.lstatSync(stamp).isFile(), 'the stamp is not a regular file afterwards');
+  assert.notStrictEqual(Number(fs.readFileSync(stamp, 'utf8').trim()), 0, 'the stamp was not stamped by the due check');
+  assert.notStrictEqual(fs.statSync(stamp).ino, before, 'the stamp kept its file identity: it was written in place, not renamed over');
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildDist, checkDist, filesMatch } from './build-plugin.mjs';
 
@@ -187,4 +188,55 @@ test('filesMatch() falls back to EOL-normalize on a TEXT_EXTS extension (.md)', 
   fs.writeFileSync(b, flipped);
   assert.equal(filesMatch(a, b), true, 'two .md files differing only by EOL must match — .md IS in TEXT_EXTS');
   fs.rmSync(distRoot, { recursive: true, force: true });
+});
+
+// CW-067 (order 29hf): buildDist removes and rewrites the root it is handed. A temp folder holding a .git entry is a repository
+// root, not a dist, so it must be refused and its marker must survive. Red first against the unguarded build.
+test('buildDist refuses a temp folder that holds a .git entry, and its marker survives (CW-067)', () => {
+  const bait = mkTmp();
+  try {
+    fs.mkdirSync(path.join(bait, '.git'));
+    fs.writeFileSync(path.join(bait, 'marker.txt'), 'keep');
+    assert.throws(() => buildDist(bait), /refuses to remove or rebuild/);
+    assert.equal(fs.readFileSync(path.join(bait, 'marker.txt'), 'utf8'), 'keep', 'a refused build must leave the marker in place');
+  } finally {
+    fs.rmSync(bait, { recursive: true, force: true });
+  }
+});
+
+// CW-067 (order 29hf): a root whose parent folder does not exist cannot be resolved, so the build fails closed and creates nothing.
+test('buildDist refuses a root whose parent folder does not exist, and creates nothing (CW-067)', () => {
+  const parent = path.join(os.tmpdir(), `coalface-dist-missing-${process.pid}-${Date.now()}`);
+  assert.throws(() => buildDist(path.join(parent, 'plugin')), /refuses to remove or rebuild/);
+  assert.equal(fs.existsSync(parent), false, 'a refused build must not create the parent folder');
+});
+
+// 29mx: the listing icon sits at the plugin root in source and in dist, with equal bytes; both manifests name it with the icon key; no copy sits under .claude-plugin/.
+test('the listing icon sits at the plugin root in source and dist with equal bytes, the manifests name it with the icon key, and no copy sits under .claude-plugin/', () => {
+  const distRoot = mkTmp();
+  buildDist(distRoot);
+  const committedPlugin = path.join(repoRoot, 'plugin');
+  const roots = [repoRoot, committedPlugin, distRoot];
+  assert.ok(fs.existsSync(path.join(repoRoot, 'icon.png')), 'icon.png is missing at the source root');
+  const srcIcon = fs.readFileSync(path.join(repoRoot, 'icon.png'));
+  for (const root of [committedPlugin, distRoot]) {
+    assert.ok(fs.existsSync(path.join(root, 'icon.png')), `icon.png is missing at the plugin root ${root}`);
+    assert.ok(fs.readFileSync(path.join(root, 'icon.png')).equals(srcIcon), `the icon.png in ${root} differs from the source icon.png`);
+  }
+  for (const root of roots) {
+    assert.equal(fs.existsSync(path.join(root, '.claude-plugin', 'icon.png')), false, `a copy of the icon sits under .claude-plugin/ in ${root}`);
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
+    assert.equal(manifest.icon, './icon.png', `the manifest in ${root} does not name the icon with the icon key`);
+  }
+});
+
+// ---------------------------------------------------------------- 30a bounce 1: the build's --check runs through a folder link (the same entry-guard class as the pin checker)
+// Read-only leg: --check never writes plugin/. Through a link the old lexical guard answered "not the entry" and exited 0 with no line.
+test('30a bounce 1: build-plugin.mjs --check run through a folder link prints its sync line (it runs; it does not stay silent)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-link-'));
+  const link = path.join(dir, 'scripts-link');
+  t.after(() => { try { fs.rmdirSync(link); } catch { try { fs.unlinkSync(link); } catch { /* not made */ } } fs.rmSync(dir, { recursive: true, force: true }); });
+  try { fs.symlinkSync(path.dirname(fileURLToPath(import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir'); } catch (e) { t.skip(`this volume or account cannot make a folder link: ${e.code}`); return; }
+  const r = spawnSync(process.execPath, [path.join(link, 'build-plugin.mjs'), '--check'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
+  assert.match(r.stdout + r.stderr, /plugin\/ dist (in sync with source|OUT OF SYNC)/, `the build did not run through the link (exit ${r.status}): ${r.stdout}${r.stderr}`);
 });

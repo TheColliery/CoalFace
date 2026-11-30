@@ -38,7 +38,22 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONFIG_SCHEMA, validateValue } from './lib/config-schema.mjs';
 import { parseJsonc } from './lib/jsonc.mjs';
-import { mkdirRepoParents, writeFileAtomic, RepoWriteRefused } from './lib/repo-fs.mjs';
+import { mkdirRepoParents, writeFileAtomic, refuseIfReadOnly, RepoWriteRefused, readConfigBounded, readConfigBoundedBuffer } from './lib/repo-fs.mjs';
+import { execFileSync } from 'node:child_process';
+import { gitEnv } from './lib/git-env.mjs';
+
+// BB-533: does git track this file? Asked from the file's own folder, with every GIT_* variable stripped and a timeout. Git absent or the probe failing
+// means false, so no sentence is added. It is read BEFORE the move: after it the name no longer exists.
+function trackedByGit(file) {
+  try {
+    const stripped = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+    const env = gitEnv(stripped);
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', path.basename(file)], { cwd: path.dirname(file), env, timeout: 10000, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -104,7 +119,7 @@ async function main() {
   // configure.mjs under Claude Code is the only supported entry today (same assumption
   // the hook's own `main()` makes at its one call site), so 'claude' is hardcoded here
   // exactly as it is there.
-  const { findProjectHit, containedWriteTarget, refusalReason, NOT_FOLDER_REASON, AGENT_DIR_ORDER, physical } = await import(pathToFileURL(path.join(repo, 'hooks', 'coalface-conductor.js')).href);
+  const { findProjectHit, containedWriteTarget, pinProjectFile, refusalReason, NOT_FOLDER_REASON, AGENT_DIR_ORDER, physical } = await import(pathToFileURL(path.join(repo, 'hooks', 'coalface-conductor.js')).href);
 
   // --global targets ~/.claude/.coalface.json (readCfg's own hardcoded global home);
   // default targets the project config. The hook merges the two per key
@@ -141,7 +156,7 @@ async function main() {
   // copy and the write outside the project. Every project path this run touches is pinned to its literal location BEFORE anything is read or written (the check lives in
   // hooks/coalface-conductor.js beside the read-side twin): the config found by the walk is checked against the level the walk found it at, the write target against the level it
   // will be created under (cwd for a new config, the found level for a migrated one). A refused path writes nothing, removes nothing, and ends the run with one clean FAIL line. The global file is the
-  // user's own and is not a project path. Residue, named: check and use are two acts, so a link swapped in between is not caught (microseconds).
+  // user's own and is not a project path. Residue, named (29ny): the project config's read compares the opened file with the identity its pin took, so a name swapped between the pin and the read is refused; a folder in the chain swapped in that window is refused too, unless the link leads to a hard link of the same file (29nr).
   // 17c (a): the reason comes from the conductor's refusalReason, the one place that names it (a file in the chain is not "a link").
   const refuse = (p) => {
     const why = refusalReason(p);
@@ -154,8 +169,25 @@ async function main() {
     process.exitCode = 1;
   };
   const writeLvl = readPath === null ? cwd : (hit && hit.dir);
+  // 29ny (CF-ID-1): the project config's identity is taken by its pin, BEFORE the name is resolved again; the read below compares the opened file with it. The global
+  // config is the user's own file and has no pin (its read follows a link, as before).
+  let readPin = null;
   if (!isGlobal) {
-    if (readPath !== null && !containedWriteTarget(hit.dir, readPath)) return refuse(readPath);
+    if (readPath !== null) {
+      readPin = pinProjectFile(hit.dir, readPath);
+      if (!readPin) {
+        // A name the walk found and that is gone by the pin (removed or moved in between) is not a link: say so, never the link sentence.
+        let gone = false;
+        try { fs.lstatSync(readPath); } catch (e) { gone = !!e && e.code === 'ENOENT'; }
+        if (gone) {
+          console.error(`FAIL ${readPath}: it is no longer at that path (removed or moved during the run); nothing was written`);
+          process.exitCode = 1;
+          return;
+        }
+        return refuse(readPath);
+      }
+      if (!containedWriteTarget(hit.dir, readPath)) return refuse(readPath);
+    }
     if (!containedWriteTarget(writeLvl, writePath)) return refuse(writePath);
   }
 
@@ -163,7 +195,7 @@ async function main() {
   if (!isGlobal) {
     for (const p of new Set([writePath, readPath])) {
       let st = null;
-      try { st = p === null ? null : fs.lstatSync(p); } catch {}
+      try { st = p === null ? null : fs.lstatSync(p); } catch { /* 30a R-002: st stays null; the read or write below reports the cause itself */ }
       if (st && st.isDirectory()) {
         console.error(`FAIL ${p}: it is a folder, not a config file -- remove or rename that folder and re-run; nothing was written`);
         process.exitCode = 1;
@@ -175,12 +207,31 @@ async function main() {
   let cfg = {};
   let hadComments = false;
   let rawConfig = null;
+  // The legacy file's text as the seeding read saw it (before the BOM strip): the migration compares its backup with this, never removes anything.
+  let legacySnapshot = null;
+  // 29ng: the first read's judged bytes, kept so the malformed-config backup is made from them and not from a second open of the name.
+  let firstBytes = null;
   if (readPath !== null) {
     try {
-      let content = fs.readFileSync(readPath, 'utf8');
+      firstBytes = readConfigBoundedBuffer(readPath, readPin); // 29ny: a project read compares with the identity its pin took (null for the global config)
+      let content = firstBytes.toString('utf8');
+      if (readIsLegacy) legacySnapshot = content;
       if (content.charCodeAt(0) === 0xfeff) content = content.slice(1);
       rawConfig = content;
-    } catch {}
+    } catch (e) {
+      // Only "does not exist" means an empty config. Any other failure to read a config that is there refuses the run BEFORE anything is written: its bytes
+      // were never seen, and an empty fallback would let the write replace them (29mm, CF-RD-1). An oversize config is a refusal of its own, with its own sentence.
+      if (e.code === 'ECONFIGTOOLARGE') {
+        console.error(`FAIL ${readPath}: config is larger than 1 MiB, so it is not read; nothing was written`);
+        process.exitCode = 1;
+        return;
+      }
+      if (e.code !== 'ENOENT') {
+        console.error(`FAIL ${readPath}: could not be read (${e.code || e.message}); nothing was written`);
+        process.exitCode = 1;
+        return;
+      }
+    }
   }
   if (rawConfig !== null) {
     try {
@@ -207,7 +258,9 @@ async function main() {
       if (!isGlobal && !containedWriteTarget(hit.dir, readPath + '.bak')) return refuse(readPath + '.bak'); // the backup is a write too (it sits beside the found file): a link at .bak must not carry it outside
       try {
         // 17c (d): the backup goes through the same temp-then-rename route as the config (writeFileAtomic), never a copyFileSync that follows a link at the destination after the pin.
-        writeFileAtomic(readPath + '.bak', fs.readFileSync(readPath), readPath); // the backup takes the mode of the config it copies, as copyFileSync did
+        // 29mm (Z): a read-only config is refused before its backup is written, so the FAIL line's "nothing was written" is true.
+        if (writePath === readPath) refuseIfReadOnly(readPath);
+        writeFileAtomic(readPath + '.bak', firstBytes, readPath); // the backup takes the mode of the config it copies, as copyFileSync did; 29ng: its bytes are the first read's
         console.warn(`Warning: existing config is malformed — backed it up to ${readPath}.bak and rebuilding.`);
       } catch (e) {
         // 17c bounce LOW-2: a config we cannot back up is NOT overwritten. The malformed original may be the only copy the user can repair, so the run refuses, writes nothing and
@@ -245,6 +298,13 @@ async function main() {
   try {
     // CWK2-042: the parent folder is made only after the chain from the write root is judged (a link or a file on the way is refused with a sentence, nothing is made beyond a
     // checked component). The user-global config has no project root and keeps the plain recursive make.
+    // 29mm (Z): a migration's backup path that exists read-only (or cannot be inspected) is refused before anything is written, the new home included.
+    try { if (readIsLegacy && writePath !== readPath) refuseIfReadOnly(readPath + '.bak'); } catch (e) {
+      if (!(e instanceof RepoWriteRefused)) throw e;
+      console.error(`FAIL ${e.message}`);
+      process.exitCode = 1;
+      return;
+    }
     try { mkdirRepoParents(path.dirname(writePath), isGlobal ? null : writeLvl); } catch (e) {
       if (!(e instanceof RepoWriteRefused)) throw e;
       console.error(`FAIL ${e.message}`);
@@ -257,14 +317,60 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    // Move-on-CONFIG-WRITE-only (no-old-version-leftover): the legacy file (root or
-    // nested) is removed only AFTER the new-home write above succeeded, and only when this write
-    // actually migrated it. Best-effort — a failed delete here still leaves a
-    // correctly-written new config; the stray legacy file is simply not cleaned up
-    // this run.
+    // BB-533 (signed 2026-11-21): the migration MOVES the legacy file aside and removes nothing. Its bytes stay whole in <legacy>.bak beside it, so a write
+    // that lands in the window is in the backup and is never lost with a delete. The move is one rename, after the new home is written. Each step that cannot
+    // be done says so and exits 1: a refused move keeps the legacy file, a backup that cannot be read back is said to be unchecked, and the success line
+    // prints only when the backup reads back equal to what the migration read.
     if (readIsLegacy && writePath !== readPath) {
-      try { fs.rmSync(readPath, { force: true }); } catch {}
-      console.log(`Migrated the project config from ${readPath} to ${writePath}.`);
+      const bak = readPath + '.bak';
+      if (legacySnapshot === null) {
+        console.error(`Error: the legacy config ${readPath} was gone when the run read it, so there was nothing to move. The new config at ${writePath} was written without its settings: merge them by hand.`);
+        process.exitCode = 1;
+        return;
+      }
+      const tracked = trackedByGit(readPath);
+      // 29ng (N): the legacy file's mode is read BEFORE the move, for the one success line. An unreadable mode says nothing; it is never a guess.
+      let legacyReadOnly; // set on both paths below: an unreadable mode is false, a read mode is the test (29ng F3)
+      try { legacyReadOnly = (fs.lstatSync(readPath).mode & 0o222) === 0; } catch { legacyReadOnly = false; }
+      // 29md F2: hadBak is read one step before the rename below, which replaces whatever sits at .bak by then. A .bak made in that gap is replaced and this
+      // line still says "no earlier backup": a stated limit, reported here, not closed (the form's replace is the sanctioned act).
+      // 30a (iv): only a missing backup is "no earlier backup". Any other lstat code is kept and named, never read as absent.
+      let hadBak = false;
+      let bakProbeCode = null;
+      try { fs.lstatSync(bak); hadBak = true; } catch (e) { if (e.code !== 'ENOENT') bakProbeCode = e.code || e.message; }
+      try {
+        fs.renameSync(readPath, bak);
+      } catch (e) {
+        // 29md round 3: three states, each decided by the lstat itself. "kept" is said only when the lstat finds the legacy file at its path; "no longer at
+        // that path" only when it finds nothing; when the lstat throws, the run says it could not check. No verdict is set before the check that decides it.
+        const cause = e.code || e.message;
+        let present;
+        let checkCode = null;
+        try { present = fs.lstatSync(readPath, { throwIfNoEntry: false }) !== undefined; } catch (le) { checkCode = le.code || le.message; }
+        console.error(checkCode !== null
+          ? `Error: could not move the legacy config ${readPath} aside (${cause}), and the run could not check whether it is still at that path (${checkCode}). The new config at ${writePath} was already written: compare the two, then check ${readPath} by hand.`
+          : present
+            ? `Error: could not move the legacy config ${readPath} aside (${cause}); it was kept. The new config at ${writePath} was already written: compare the two, then move ${readPath} by hand.`
+            : `Error: the legacy config ${readPath} is no longer at that path (moved or removed by something else during the run), so this run moved nothing (${cause}). The new config at ${writePath} was already written: compare it with what the other writer left.`);
+        process.exitCode = 1;
+        return;
+      }
+      let backupText = null;
+      let backupReadCode = null; // 30a R-002: the code the read failed with is kept and named, never dropped
+      try { backupText = readConfigBounded(bak); } catch (e) { backupReadCode = e.code || e.message; }
+      if (backupText === null) {
+        console.error(`Error: the backup ${bak} could not be read back${backupReadCode ? ` (${backupReadCode})` : ''}, so it could not be checked against the migrated config ${writePath}. The moved bytes are in ${bak}.`);
+        process.exitCode = 1;
+        return;
+      }
+      if (backupText !== legacySnapshot) {
+        console.error(`Warning: the backup ${bak} holds a change the new config ${writePath} does not have (written after the move). Merge it by hand; the backup is yours to keep or delete.`);
+        process.exitCode = 1;
+      } else {
+        const bakNote = bakProbeCode !== null ? ` (could not check for an earlier backup: ${bakProbeCode})` : hadBak ? ' (replaced an earlier backup)' : ' (no earlier backup)';
+        console.log(`Migrated the project config to ${writePath}; the old file is kept as ${bak}${bakNote}${legacyReadOnly ? ', read-only as it was' : ''}.`);
+        if (tracked) console.log(`${readPath} is tracked by git: commit its removal (git add -A -- ${readPath}). ${bak} is untracked and yours to keep or delete.`);
+      }
     }
     if (hadComments) {
       console.warn('Note: inline comments were stripped (this tool writes plain JSON). Every key stays documented in platform-configs/.coalface.json.');

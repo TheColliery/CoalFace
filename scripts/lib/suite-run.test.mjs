@@ -126,9 +126,11 @@ test('scripts/test.mjs is wired to the judge with the room numbers: finite heap,
   assert.ok(m, 'scripts/test.mjs carries its LIMITS line');
   const [heap, perTest, deadline, perFile] = m.slice(1).map(Number);
   assert.equal(heap, 2048);
-  assert.ok(perTest >= 2 * 82100, 'the clock per test stays above twice the slowest file measured (verify.test.mjs, 82.1 s, 2026-10-08)');
-  assert.ok(perFile > 82100 && perFile < deadline, 'a file clock above the slowest file and below the whole-run deadline');
-  assert.ok(deadline >= 4 * 82100 && deadline <= 900000, 'the deadline is finite and about 4x the serial suite');
+  // 29ix part 2, from the CI readings (PR run 44353088147, Node 22): secret-gate.test.mjs was cut at the 240 s per-file clock on windows-latest twice (240.1 s, job 134973769444;
+  // 240.2 s, job 134977563923), about 45 of 56 tests done, so its real time is over 240 s; the same file ran 225.5 s on ubuntu and 158 s on macos. The clock per test must clear that cut with headroom.
+  assert.ok(perTest >= 480000, 'the clock per test clears the Windows Node 22 cut of secret-gate.test.mjs at 240 s (CI run 44353088147), with headroom');
+  assert.ok(perFile > perTest && perFile < deadline, 'a file clock above the per-test clock and below the whole-run deadline');
+  assert.ok(deadline > perFile && deadline <= 15 * 60 * 1000, 'the whole-run deadline sits under the gate job timeout-minutes 15 (900000 ms)');
   assert.match(src, /expectFile: 'scripts\/test-expect\.json'/);
   assert.match(src, /import\('\.\/lib\/suite-run\.mjs'\)/);
 });
@@ -176,17 +178,57 @@ test('cli: a green run prints the summary line and the per-test totals; an unkno
 // 16f item 3 (E1 t133 finding 5): the pinned children see the scratch folder as HOME, USERPROFILE and the temp folders, never the operator's own.
 const sandboxEnv = (dir) => ({ ...process.env, HOME: dir, USERPROFILE: dir, TEMP: dir, TMP: dir, TMPDIR: dir });
 const HANG_BEFORE_TEST = "setInterval(() => {}, 1000);\nawait new Promise(() => {});\ntest('never registered', () => {});\n";
+// 29mm: the good file (one node start and two tests, about 0.2 s on a quiet box) gets 6000 ms, not 1500: a loaded box stretched its start past 1.5 s and
+// failed it with nothing wrong in the behaviour held (scratchpad/29mm/cd-flake.txt). The hang is still killed by the clock, which now reads 6000 ms.
 test('a pinned file that hangs before its first test is killed at the file clock; the next pinned file still runs', async (t) => {
   const dir = scratch(t);
   plant(dir, 'hang.test.mjs', HANG_BEFORE_TEST);
   plant(dir, 'after.test.mjs', GOOD);
   const run = await runSuite({
     files: ['hang.test.mjs', 'after.test.mjs'], expect: { floors: {}, names: { 'hang.test.mjs': ['never registered'], 'after.test.mjs': ['first', 'second'] } },
-    cwd: dir, env: sandboxEnv(dir), heapMb: 512, fileTimeoutMs: 30000, deadlineMs: 20000, fileClockMs: 1500,
+    cwd: dir, env: sandboxEnv(dir), heapMb: 512, fileTimeoutMs: 30000, deadlineMs: 20000, fileClockMs: 6000,
   });
   const [hang, after] = run.results;
   assert.notEqual(hang.status, STATUS.PASS);
-  assert.match(String(hang.reason), /file clock \(1500 ms\)/, 'the kill names the clock that fired');
+  assert.match(String(hang.reason), /file clock \(6000 ms\)/, 'the kill names the clock that fired');
   assert.equal(after.status, STATUS.PASS, 'the next pinned file was not starved into NOT-RUN');
   assert.equal(run.exitCode, 1);
+});
+
+// 29da: a skipped test is named on stdout, one SKIPPED line per skipped leg, before the summary line (the canon's CLI prints the same, skippedLines in wave-run.mjs).
+test('cli: a skipped leg beside a real pass prints its SKIPPED line before the summary line -- RED before 2026-11-07c', async (t) => {
+  const dir = scratch(t);
+  plant(dir, 'skip.test.mjs', "test('runs', () => {});\ntest('platform leg', { skip: 'not on this platform' }, () => {});\n");
+  const r = await cliIn(dir, { tests: ['skip.test.mjs'], expect: { floors: { 'skip.test.mjs': 2 }, names: {} } });
+  assert.equal(r.code, 0, r.out.join('\n') + r.err.join('\n'));
+  const skipAt = r.out.findIndex((l) => l === 'SKIPPED skip.test.mjs: "platform leg"');
+  const summaryAt = r.out.findIndex((l) => l.startsWith('wave-run:'));
+  assert.ok(skipAt >= 0, `no SKIPPED line on stdout: ${r.out.join(' | ')}`);
+  assert.ok(summaryAt > skipAt, 'the SKIPPED line comes before the summary line');
+});
+
+// 29ix: a slow file prints its own wall time on BOTH paths: the waved file (its start and exit events) and the pinned file (runPinned's own clock).
+import * as judge from './suite-run.mjs';
+
+test('a slow file reports its own wall time through onFileTime on both paths, the waved file and the pinned one', async (t) => {
+  const dir = scratch(t);
+  plant(dir, 'waved.test.mjs', "test('slow waved', async () => { await new Promise((r) => setTimeout(r, 400)); });\n");
+  plant(dir, 'pinned.test.mjs', "test('slow pinned', async () => { await new Promise((r) => setTimeout(r, 400)); });\n");
+  const times = new Map();
+  const run = await runSuite({
+    files: ['waved.test.mjs', 'pinned.test.mjs'], expect: { floors: { 'waved.test.mjs': 1 }, names: { 'pinned.test.mjs': ['slow pinned'] } },
+    cwd: dir, env: sandboxEnv(dir), heapMb: 512, fileTimeoutMs: 30000, deadlineMs: 60000, serial: true,
+    onFileTime: (file, ms) => times.set(file, ms),
+  });
+  assert.equal(run.exitCode, 0, JSON.stringify(run.results.map((r) => [r.name, r.status, r.reason])));
+  assert.ok(times.get('waved.test.mjs') >= 350, `waved file time was ${times.get('waved.test.mjs')}`);
+  assert.ok(times.get('pinned.test.mjs') >= 350, `pinned file time was ${times.get('pinned.test.mjs')}`);
+});
+
+test('slowLine prints a TIME line at or over the threshold and nothing under it, with the threshold a named constant', () => {
+  assert.equal(judge.SLOW_FILE_LOG_MS, 30000);
+  assert.equal(judge.slowLine('a.test.mjs', 29999), null);
+  assert.equal(judge.slowLine('a.test.mjs', 30000), 'TIME a.test.mjs 30.0 s');
+  assert.equal(judge.slowLine('a.test.mjs', 82123), 'TIME a.test.mjs 82.1 s');
+  assert.equal(judge.slowLine('a.test.mjs', 500, 400), 'TIME a.test.mjs 0.5 s');
 });

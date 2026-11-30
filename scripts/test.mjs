@@ -9,9 +9,13 @@
 //   - scripts/test-expect.json holds a count FLOOR for every file, or, for the room census pins, the NAMES the file must report (scripts/lib/suite-run.mjs).
 //   `node scripts/test.mjs --names <file>` prints the top-level test names of one file; `--counts` prints every file's test count (to keep the floors).
 //
-// SIZING (this room's own variables, never the canon's; measured 2026-10-08, serial, heap-capped): the slowest file is scripts/verify.test.mjs at 82.1 s wall and the whole
-// suite took 154 s. 240000 ms per test is just over twice the slowest file (on Node 22 that clock is per FILE); one file may take 300000 ms of wall clock (3.6x the slowest);
-// the whole run ends at 600000 ms (about 4x the serial suite). A run that needs more is a defect to fix, not a number to raise.
+// SIZING (this room's own variables, never the canon's). BASIS: the CI readings of 2026-11-18, PR run 44353088147 on Node 22 (the TIME lines of 29ix part 1).
+// scripts/secret-gate.test.mjs was cut at the 240 s per-file clock on windows-latest twice (240.1 s, job 134973769444; 240.2 s, job 134977563923), about 45 of 56 tests done, so its
+// real time there was over 240 s (the raise was sized before a measured figure existed); the same file took 158.0 s and 148.1 s on macos and 159.5 s and 225.5 s on ubuntu. The CI test steps ran 170 to 274 s.
+// MEASURED after the raise (PR run 44358429067, job 134992789394, green): windows-latest Node 22 secret-gate.test.mjs took 269.7 s (step 292 s).
+// 540000 ms per test (on Node 22 that clock is per FILE) is 2.0x that measured 269.7 s and 2.25x the 240 s cut that started the raise; 600000 ms per file sits above it; the whole run ends at 780000 ms,
+// under the 900 s gate job (.github/workflows/ci.yml, timeout-minutes 15). SUPERSEDED: the 2026-10-08 basis (serial, heap-capped, verify.test.mjs 82.1 s, suite 154 s) measured a
+// local box, and a local run is not the CI runner's clock. A file that outruns these is a defect to fix; the TIME lines (scripts/lib/suite-run.mjs, SLOW_FILE_LOG_MS) name it.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,11 +25,18 @@ const TESTS = [
   'scripts/lib/config-schema.test.mjs',
   'scripts/machine-reading.test.mjs',
   'scripts/lib/jsonc.test.mjs',
+  'scripts/lib/jsonc-linear.test.mjs',
+  'scripts/agy-validate.test.mjs',
+  // 29ch: the admission thresholds come from the config itself (the engine), and no shipped line hands a value to a shell.
+  'scripts/admission.test.mjs',
+  'scripts/shell-slot-class.test.mjs',
   'scripts/lib/hooks.test.mjs',
   'scripts/lib/desc-cap.test.mjs',
   'scripts/lib/claude-ai-trim.test.mjs',
   'scripts/lib/config-keys.test.mjs',
   'scripts/lib/pointer-check.test.mjs',
+  // 30a class (i): the git deadline classifier (a deadline is a FAIL with its own cause, never a missing repository or tag).
+  'scripts/lib/git-deadline.test.mjs',
   'scripts/lib/git-test-env.test.mjs',
   // CWK2-042: the parent-folder walk configure.mjs makes its folders with (a non-shipped scripts/lib module).
   'scripts/lib/repo-fs.test.mjs',
@@ -43,10 +54,20 @@ const TESTS = [
   // CWK-174: the house secret scan, adopted byte-identical from .github's templates/published-code/.
   'scripts/secret-scan.test.mjs',
   'scripts/secret-gate.test.mjs',
+  // 29il: the SkillEvaluator pin check (the caller's uses: commit and image digest against the release it names); a room tool, not canon.
+  'scripts/skill-evaluator-pin.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/verify.test.mjs',
   'scripts/build-claude-ai-zips.test.mjs',
   'scripts/configure.test.mjs',
+  // 29ko: the legacy-config migration keeps a legacy file that changed inside the migration window (the reviewer's witness, ported).
+  'scripts/configure-migrate.test.mjs',
+  // 29mm (CF-RD-1, CF-RD-2): a config that exists but cannot be read is left untouched and the run says so; a read-only target is refused by name.
+  'scripts/configure-reader.test.mjs',
+  // 29ng (T): the three config readers compare the opened handle with the file they checked (dev and ino); a swapped-in file is refused, never read.
+  'scripts/reader-toctou.test.mjs',
+  // 29ny (CF-ID-1): a pinned project read compares the opened file with the identity the PIN took; a file swapped in after the pin is refused (the seam legs, and the REAL-LINK leg where a symlink can be made).
+  'scripts/reader-identity.test.mjs',
   'scripts/link-check.test.mjs',
   // 16f item 1: the canon's front-door-links (the outward half of the link check), adopted byte-identical from .github's templates/published-code/.
   'scripts/front-door-links.test.mjs',
@@ -61,7 +82,7 @@ const TESTS = [
   'scripts/lib/release-shape.test.mjs',
 ];
 
-const LIMITS = { heapMb: 2048, fileTimeoutMs: 240000, deadlineMs: 600000, fileClockMs: 300000 };
+const LIMITS = { heapMb: 2048, fileTimeoutMs: 540000, deadlineMs: 780000, fileClockMs: 600000 };
 
 // CWK-071: process.exit() forces the process to exit before pending stdout writes flush (node/runtime.md §7) -- set process.exitCode and let the process exit naturally.
 // The judge is imported inside main (node/runtime.md §1): a missing scripts/lib/suite-run.mjs is a clean message and a red exit, never a link-time stack.

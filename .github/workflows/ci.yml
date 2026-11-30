@@ -45,13 +45,18 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [22, 24]  # supported LTS only (24 Active, 22 Maintenance); 18/20 are EOL — bump as the Node LTS schedule moves
+        node: [22, 24, 26]  # supported LTS only (30a, class ci-matrix; node/runtime.md section 6, Release WG schedule.json read 2026-11-29): 26 Active LTS since 2026-10-28, 24 Maintenance since 2026-10-20, 22 Maintenance to 2027-04-30; 18/20 are EOL
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15 # sized from the measured run times of the last 25 runs (R14, 2026-10-02), roughly 5x the max (max 73 s)
+    timeout-minutes: 15 # measured 2026-11-18 (PR run 44353088147): the Node 22 test steps ran 170 to 274 s, and windows-latest cut secret-gate.test.mjs at the 240 s per-file clock. With the raised clock (PR run 44358429067): windows-latest Node 22 secret-gate.test.mjs 269.7 s (job 134992789394). scripts/test.mjs (LIMITS deadlineMs 780000) runs under this bound.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # This job pushes nothing, so the workflow token has no business staying in .git/config for the
+          # rest of the job, readable by every later step (SKILL-REPO-PATTERN.md, Layer 5).
           persist-credentials: false
+          # 0 = all history and tags, so the pointer check's tag-form leg runs in CI instead of
+          # its named SKIP on a shallow tagless clone.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -62,12 +67,26 @@ jobs:
       - run: node scripts/verify.mjs
       - run: node scripts/test.mjs
 
+  # Reads public upstream files and needs no secret, so a bot's PR (Dependabot's) runs it too.
+  skill-pin:
+    name: skill-pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: node scripts/skill-evaluator-pin.mjs
+
   # A single STABLE required-check context (the matrix names drift; this does not).
   # Succeeds iff every matrix gate passed or was legitimately skipped; fails if any
   # gate failed. Rulesets require `all-green`, never the per-matrix names.
   all-green:
     name: all-green
-    needs: gate
+    needs: [gate, skill-pin]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5 # a one-step result check
@@ -75,6 +94,10 @@ jobs:
       - name: gate result
         run: |
           case "${{ needs.gate.result }}" in
-            success|skipped) echo "gate ${{ needs.gate.result }}"; exit 0 ;;
+            success|skipped) echo "gate ${{ needs.gate.result }}" ;;
             *) echo "gate ${{ needs.gate.result }}"; exit 1 ;;
+          esac
+          case "${{ needs.skill-pin.result }}" in
+            success|skipped) echo "skill-pin ${{ needs.skill-pin.result }}"; exit 0 ;;
+            *) echo "skill-pin ${{ needs.skill-pin.result }}"; exit 1 ;;
           esac

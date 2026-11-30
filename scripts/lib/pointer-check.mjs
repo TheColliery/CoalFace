@@ -1,3 +1,5 @@
+import { GIT_CHILD_TIMEOUT_MS, classifyGitFailure } from './git-deadline.mjs';
+
 // CWK-079 — POINTER gate, CoalFace's adoption. Ship-text names something that cannot be
 // reached from a clone.
 //
@@ -255,6 +257,10 @@ export const PROBE_SUFFIX = '/.pointer-check-probe';
 // partial rather than clean. The fail-closed property is restored for every status, not just the
 // non-0/1 one this fix's first pass covered.
 export function classifyCheckIgnoreResult(ci) {
+  // 30a class (i): a deadline is named as a deadline, before the spawn-failure wording below can misname it.
+  if (classifyGitFailure(ci.error || ci).kind === 'deadline') {
+    return { ok: false, message: `git check-ignore --stdin did not answer within ${GIT_CHILD_TIMEOUT_MS} ms (a deadline or a signal, not a spawn failure) -- the gitignored roots are UNKNOWN` };
+  }
   if (ci.status === null || ci.status === undefined) {
     const signalNote = ci.signal ? ` (signal ${ci.signal})` : '';
     return { ok: false, message: `git check-ignore --stdin failed to spawn${signalNote}: ${ci.error ? ci.error.message : 'no status and no error -- unrecognized shape'}` };

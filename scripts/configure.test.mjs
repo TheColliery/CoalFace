@@ -24,7 +24,7 @@ function run(args, { cwd, home }) {
   return spawnSync(process.execPath, [configurePath, ...args], {
     encoding: 'utf8',
     cwd,
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: home, TMP: home, TMPDIR: home },
   });
 }
 
@@ -69,7 +69,7 @@ test('a project that already has .agents (never .claude) writes there instead --
 // the read path this test proves is actually reached -- a legacy root `.coalface.json`
 // is found via that walk, its value survives the merge, and the write migrates it
 // (move-on-CONFIG-WRITE-only) rather than leaving two config files disagreeing.
-test('a LEGACY root .coalface.json is read, merged, and MIGRATED to the new-shape path, and the legacy file is removed', (t) => {
+test('a LEGACY root .coalface.json is read, merged, and MIGRATED to the new-shape path, and the legacy file is moved aside', (t) => {
   const { home, project } = sandbox();
   t.after(() => { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(project, { recursive: true, force: true }); });
   const legacy = path.join(project, '.coalface.json');
@@ -77,7 +77,7 @@ test('a LEGACY root .coalface.json is read, merged, and MIGRATED to the new-shap
   const r = run(['--autoFanoutFloor', '8'], { cwd: project, home });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Migrated the project config/);
-  assert.equal(fs.existsSync(legacy), false, 'the legacy file must be removed after a successful migration write');
+  assert.equal(fs.existsSync(legacy), false, 'the legacy file must be moved aside after a successful migration write');
   const migrated = path.join(project, '.claude', 'coal', 'coalface.json');
   assert.deepEqual(JSON.parse(fs.readFileSync(migrated, 'utf8')), { bandwidth: 10, autoFanoutFloor: 8 });
 });
@@ -394,9 +394,8 @@ test('a LEGACY .coalface.json found in a PARENT folder is migrated at the parent
 
 // CWK2-042 (16f wave 2): the parent folder is made only after the chain is judged. A FILE named .claude is refused WHICHEVER refusal fires first: on Windows the up-front pin
 // (containedWriteTarget) passes it through (lstat of a path under a file is ENOENT there) and the walk refuses it with its own sentence; on POSIX that lstat is ENOTDIR, the pin
-// fails closed and refuses it with its 14a text (CI run 38949562405, ubuntu and macOS). So this test asserts the CLASS, never which refusal fired: exit 1, exactly one FAIL line
-// that names the .claude target, no errno text and no stack, the file untouched, nothing created beside it. (The pin's text for this case says "resolves outside its folder (a link ...)",
-// which is the wrong story for a plain file; that is a shipped-conductor wording question, returned separately.)
+// fails closed and refuses it through refuse() (CI run 38949562405, ubuntu and macOS). So this test asserts the CLASS, never which refusal fired: exit 1, exactly one FAIL line
+// that names the .claude target, no errno text and no stack, the file untouched, nothing created beside it. The two refusals share only the fix text (since 17c (a): "make that path a real folder inside the project ... and re-run"), which the 17c (a) test below asserts; their reasons differ by platform. On Windows the walk (mkdirRepoParents) names the component: "it exists and is not a directory". On POSIX refuse() takes its reason from the conductor's refusalReason, which names ENOTDIR as NOT_FOLDER_REASON, "a component of the path is not a folder" (the pin used to say "resolves outside its folder (a link ...)" for a plain file). This test stays platform-agnostic.
 test('CWK2-042 configure: a FILE named .claude -> refused with exactly one FAIL line naming it, never a raw errno, the file untouched, nothing created beside it', () => {
   const { home, project } = sandbox();
   try {
@@ -554,7 +553,7 @@ test('17c E1 configure: the .bak of a malformed config is given the MODE of the 
     'fs.fchmodSync = (fd, m) => { fs.appendFileSync(process.env.FCHMOD_LOG, String(m) + "\\n"); return real(fd, m); };',
   ].join('\n'));
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, configurePath, '--bandwidth', '40'], {
-    encoding: 'utf8', cwd: project, env: { ...process.env, HOME: home, USERPROFILE: home, FCHMOD_LOG: out },
+    encoding: 'utf8', cwd: project, env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: home, TMP: home, TMPDIR: home, FCHMOD_LOG: out },
   });
   assert.equal(r.status, 1, r.stdout + r.stderr); // a malformed config keeps the exit 1 the room has always given it
   const seen = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(Number);

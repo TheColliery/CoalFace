@@ -4,11 +4,183 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.15.19] - 2026-12-01
+
+Git timeouts fail by name, and the update stamp is never written in place
 
 ### Fixed
-- **A config that `configure.mjs` replaces keeps its permission bits** (`writeFileAtomic`, `scripts/lib/repo-fs.mjs`): the rename used to install the temp file's default mode (0666 under the umask), so a 0600 config became 0644 on POSIX; the temp is now set to the replaced file's bits before the rename, and the `.bak` of a malformed config takes the bits of the config it copies. A config created for the first time gets the default mode for new files. The POSIX-bit tests skip visibly on a volume that keeps no such bits (Windows) and run on CI's Linux and macOS legs (CodeRabbit t161).
-- **The config and its `.bak` are written in full before they replace the file:** a short write can no longer leave a truncated file in place (CodeRabbit t161).
+- **A git child that hits its deadline is a FAIL with its own cause.** Two of the pointer gate's four git calls had no bound, and a deadline was read as "not a git repository" or as a skip. All four now share one named 30-second bound; a deadline fails the pointer check as a deadline, and the named skip stays only for a missing git and a real non-repository status. — test: scripts/lib/git-deadline.test.mjs
+- **A `git check-ignore` deadline is named as a deadline.** It was reported as a spawn failure. — test: scripts/lib/pointer-check.test.mjs
+- **The pin checker and verify load their library modules inside the try that uses them.** A missing module gave a link-time crash with no FAIL line and no summary; it now fails by name. — test: scripts/skill-evaluator-pin.test.mjs, scripts/verify.test.mjs
+- **A failed probe is named with its code, never read as "no earlier backup".** An `lstat` of the backup that failed for any reason but "not found" was reported as no earlier backup; the migration now says it could not check, with the code, and a failed backup read-back names its code. — test: scripts/configure-migrate.test.mjs
+- **A temp file the repo write could not remove is named in the refusal.** — test: scripts/lib/repo-fs.test.mjs
+- **Config-key FAIL lines come out in code-unit order.** The unresolved tokens were sorted by locale, so the order could differ between machines. — test: scripts/lib/config-keys.test.mjs
+- **The update stamp is written through a temp file and renamed, never in place.** A link planted at the stamp path is replaced as an entry and not written through; a failed write leaves the old stamp. — test: scripts/lib/hooks.test.mjs
+- **The v0.15.18 tag carried a test whose pattern failed the gate.** The shipped code was unaffected; the pattern was fixed in `f4fa690`, after the tag. — test: none (a docket line for a past tag; no code changed)
+
+### Changed
+- **CI runs the gate on Node 26 as well as 22 and 24.** Node 26 has been an Active LTS line since 2026-10-28. — `.github/workflows/ci.yml`
+
+## [0.15.18] - 2026-11-22
+
+A project config swapped at its name after the check is refused, not read
+
+### Fixed
+- **A project config replaced at its name after the containment check is refused.** A link, or another file, put there between the check and the read was read; the three config readers now compare the file they open with the one the check admitted, and refuse it otherwise. — test: scripts/reader-identity.test.mjs
+
+## [0.15.17] - 2026-11-22
+
+The config reads now state the folder-swap limit they cannot close
+
+### Changed
+- **The config reads say a folder swapped during the read is not caught.** The security notes and the code at each config read now state that a folder swapped for a link during the read is not caught, and that Node's file API on Windows and macOS cannot close it. Nothing a user runs changes.
+
+## [0.15.16] - 2026-11-22
+
+The config readers refuse a file swapped in after the check
+
+### Fixed
+- **The three config readers refuse a config file swapped in after the check.** A different file at the name is refused, not used: the configure tool fails with one sentence and writes nothing, and the session hook and the admission check treat it as absent. A folder swapped for a link around the check is a known limit, not yet closed. — test: scripts/reader-toctou.test.mjs
+- **The migration says when the old config was read-only.** The success line adds "read-only as it was" when the legacy file had no write bit, and its backup keeps that mode. — test: scripts/configure-migrate.test.mjs
+
+## [0.15.15] - 2026-11-22
+
+The listing icon moves to the plugin root and is named in plugin.json
+
+### Changed
+- **The listing icon is named in the manifest.** The icon file moves from `v0.15.14:.claude-plugin/icon.png` to `icon.png` at the plugin root, and `plugin.json` now sets `"icon": "./icon.png"`, the field Anthropic's plugin directory reads for the listing. Claude Code does not read that field, and nothing you run changes: the Antigravity logo and `assets/logo.svg` are unchanged.
+
+## [0.15.14] - 2026-11-21
+
+An unreadable or read-only config is refused by name and never replaced
+
+### Fixed
+- **A config that exists but cannot be read is left untouched.** A read failure other than "not found" was treated as an empty config, so the next write replaced the file with only the key just set, and the run exited 0. Now the run names the file and the error code, writes nothing and exits 1. — test: scripts/configure-reader.test.mjs
+- **A read-only config is refused by name, never replaced.** A target with no write bit (on Windows, the read-only attribute) is refused with one sentence, nothing is written and the mode is not changed; a read-only backup path is refused before the new home is written. — test: scripts/configure-reader.test.mjs
+- **The migration's refusal no longer says the old config was kept when it could not check.** If the move fails and the run cannot check whether the old config is still at its path, it says so, names the cause, and says the new config was already written. — test: scripts/configure-migrate.test.mjs
+
+## [0.15.13] - 2026-11-21
+
+The migration keeps the old config as a .bak backup and no longer deletes it
+
+### Fixed
+- **The migration no longer deletes the old config.** The legacy file is renamed to `<legacy path>.bak` beside it, one rename with a byte compare; an edit that lands during the migration is in the backup and warned about, where it used to be lost. A failed move keeps the legacy file and exits 1; if the legacy file is already gone when the move fails, the run says so instead of saying it was kept. — test: scripts/configure-migrate.test.mjs
+
+### Changed
+- **The plugin carries its icon files** (`plugin/.claude-plugin/icon.png`, `assets/logo.svg`). No manifest key names the PNG yet, so a user sees no change until the listing is updated.
+
+## [0.15.12] - 2026-11-20
+
+The legacy-config re-check reads one open file, narrowing the gap before the delete
+
+### Fixed
+- **The legacy-config re-check before the delete now reads the file through one open descriptor.** The check compared the file's name with its content in two separate steps, which left a gap between the check and the read. The file is now opened once, its identity and its content are judged on that same descriptor, and the name is compared with it just before the delete. Behaviour is unchanged: a legacy file that changed or was replaced during the migration is kept, with a warning, and the run exits 1. A change between that last name check and the delete is still not seen: the window is narrowed, not closed. Tests: `scripts/configure-migrate.test.mjs` (the existing legs; no leg isolates the old two-step gap, as no leg could show a loss from it).
+
+## [0.15.11] - 2026-11-20
+
+The config migration keeps a legacy file that changed during the move
+
+### Fixed
+- **A legacy project config edited during the migration is no longer deleted.** Severity HIGH: one edit to a setting, lost silently, inside a one-time migration. `node scripts/configure.mjs` moved the legacy file to `.claude/coal/coalface.json` and removed it on its first read, so an edit made in that window was lost without a word. The legacy file is now re-checked just before removal: if it changed, it is kept, one warning names it, the new config does not include that change, and the run exits 1. The window is narrowed, not closed. Regression test: `scripts/configure-migrate.test.mjs`.
+
+## [0.15.10] - 2026-11-19
+
+The admission-control reference calls the wallet an estimate, not a bound
+
+### Fixed
+- **The admission-control reference no longer says the wallet bounds dollars.** It calls dollars an estimate, about solo only on cheaper worker tiers, as the skill does.
+
+## [0.15.9] - 2026-11-19
+
+The skill's reference no longer claims a dollar bound
+
+### Fixed
+- **The skill's reference no longer claims a dollar bound.** The structure bounds overhead; dollars stay an estimate, about solo only on cheaper worker tiers.
+
+## [0.15.8] - 2026-11-19
+
+The skill's body is carved under its cost ceiling, and every instruction stays
+
+### Changed
+- **The skill's main text is shorter, and no instruction is lost.** The explanations move to `references/`, loaded on demand; the rules the agent follows stay in `SKILL.md`.
+
+## [0.15.7] - 2026-11-18
+
+The skill's update line says plainly that the user runs the update
+
+### Changed
+- **The skill's self-update line names who applies an update:** `/coalface:update` checks online and offers the update, and the user runs it. The hook only schedules the check.
+
+## [0.15.6] - 2026-11-14
+
+The skill gets a worked example, and its text says plainly who applies an update
+
+### Changed
+- **A worked example of one fan-out, from scout to receipt,** in `references/example.md`, loaded on demand. Each step names the `SKILL.md` section it follows, and its domain gate follows the admission reading.
+- **The update command states that the agent only offers an update and the user applies it.** No hook enforces this; it is the text's rule. The skill's update row names `claude plugin update` as the command that applies it.
+- **P29 reads as scheduling:** a worker held while the machine reading says WAIT is queued, not dropped.
+- **The skill's `metadata.author` line is added.**
+
+## [0.15.5] - 2026-11-12
+
+The Antigravity hook drops a redundant check that always passed
+
+### Changed
+- **The Antigravity hook's marker sweep no longer sits behind a flag that is always set at that point.** The sweep ran only when a flag was true, and the flag was always true where it was tested, so the check guarded nothing. The check is removed and the sweep runs at the same place; behaviour is unchanged.
+
+## [0.15.4] - 2026-11-12
+
+The Antigravity hook sweeps its own conversation markers older than seven days
+
+### Fixed
+- **The Antigravity hook's per-conversation marker folder grew without limit.** The hook writes one marker file per Antigravity conversation under the system temp folder and never removed one, so the folder kept a file for every conversation ever started. When it creates a new marker, the hook now removes its own marker files older than seven days; it removes only regular files with its own name, never a link or a folder, and never through a link. The cost: a conversation still open after seven days can get the standing directive once more, after another conversation's first call has removed its old marker.
+
+## [0.15.3] - 2026-11-12
+
+The machine reading runs when its skill folder is reached through a link
+
+### Fixed
+- **The machine reading ran nothing when it was started through a link.** Run directly through a junction or a symbolic link to the skill folder (`node <skill dir>/scripts/machine-reading.mjs`, the call the script's own header names), the reading exited 0 without printing a verdict, and exit 0 reads as BREATHE. The admission gate, `admission.mjs`, was not affected: it starts the reading by its real path. The reading now runs in that case, and it compares the real paths of the script on both sides, falling back to file identity where a real path cannot be resolved.
+
+## [0.15.2] - 2026-11-07
+
+The Antigravity hook refuses a marker folder on a shared temp root that another user owns or can write
+
+### Security
+- **The Antigravity hook's once-per-session marker folder must belong to the current user and must not be writable by others.** The hook keeps its marker in a private folder under the system temp directory. When that folder already existed, the hook used whatever owner and permissions it found there. It now trusts a pre-existing folder only when the current user owns it and no other user can write it; otherwise it writes no marker and emits no directive, the same fail-closed path a failed marker write takes. The check applies on POSIX systems only.
+
+## [0.15.1] - 2026-11-06
+
+The admission reading takes its thresholds from the config itself, never from a command line
+
+### Security
+- **The two admission thresholds no longer travel through the agent's command line.** The skill's instructions had the agent place both values, read from a config a cloned repository can supply, on a shell line (from 0.14.1, plain integers only, a rule in prose). They now reach the machine reading only through a small engine, `skills/coalface/scripts/admission.mjs`, that reads both keys itself, keeps only an in-range integer, and runs the reading with an argument list and no shell. A value that is not an in-range integer is ignored and the default stands. A project file may only tighten admission, and the engine applies that rule in code.
+- **The admission engine's config walk follows the conductor's** on Claude Code, with the same containment for a link at the config and the same size bound; a test compares the walks on one fixture table and compares the bound. On Antigravity it keeps the fixed order `.claude`, `.agents`, `.gemini` (`references/admission-control.md`).
+
+### Changed
+- The skill's instructions name the engine, and no instruction places a config value on a command line; a test keeps any shipped instruction from doing that.
+
+## [0.15.0] - 2026-10-31
+
+An Antigravity manifest, hooks file and logo now ship with the plugin
+
+### Added
+- **The plugin carries an Antigravity manifest, hooks file and logo** (root `plugin.json`, root `hooks.json`, `assets/logo.svg`, all carried into `plugin/` by the build). The root `plugin.json` names the plugin `coalface` with `displayName` "CoalFace", its description, `version` 0.15.0, `logo` `assets/logo.svg` and `author` HetCreep. The root `hooks.json` registers a `PreInvocation` command for `hooks/ag-conductor.js` with a 30-second timeout. Antigravity's own validator reads the built plugin with no error and no missing-logo note; its only warnings are for `commands/` and `hooks/hooks.json`, which the Claude Code route still needs. The Claude Code manifest and hooks are unchanged. — test: `scripts/agy-validate.test.mjs`
+
+## [0.14.9] - 2026-10-29
+
+Config reads stay fast and bounded; release ZIPs rebuild byte for byte
+
+### Changed
+- **The release ZIPs are reproducible, and the packaging refuses what it cannot package safely** (`.github/workflows/claude-ai-zips.yml` and `scripts/build-claude-ai-zips.mjs`, adopted from the canon, `.github` `2c0ab1b`, by blob: the workflow `8d194d75`, the build script `b1ecfd36`): the workflow sets `SOURCE_DATE_EPOCH` to the tag commit's time and `TZ=UTC`, the staged files carry that time as their mtime, and the file list is sorted by byte value before `zip -X -D`, so the same zip program rebuilds the same bytes for a tag. The build now refuses a symlink or any entry that is neither a regular file nor a folder (it used to copy the link's target), refuses a name with a control character, skips dotfiles and dot-folders at every depth, and fails on a `SOURCE_DATE_EPOCH` that is not whole seconds from 1980 on. A different zip program can still produce different bytes; the run then ends red with nothing overwritten, as before.
+- **Docs, no behaviour change:** `skills/coalface/references/admission-control.md` (and its `plugin/` twin, rebuilt) now states what the CPU reading does: the k busiest CPUs are taken machine-wide, not only the CPUs this process may use, so a confined process on a busy host reads other tenants' load; the memory bullet names the exit 2 that a throw from `availableMemory` or `constrainedMemory` ends the reading with.
+
+### Fixed
+- **A config that `configure.mjs` replaces keeps its permission bits** (`writeFileAtomic`, `scripts/lib/repo-fs.mjs`): the rename used to install the temp file's default mode (0666 under the umask), so a 0600 config became 0644 on POSIX; the temp is now set to the replaced file's bits before the rename, and the `.bak` of a malformed config takes the bits of the config it copies. A config created for the first time gets the default mode for new files. The POSIX-bit tests skip visibly on a volume that keeps no such bits (Windows) and run on CI's Linux and macOS legs.
+- **The config and its `.bak` are written in full before they replace the file:** a short write can no longer leave a truncated file in place.
+- **A failed read of the published checksums now stops the release run instead of overwriting published assets** (same workflow): the step used to end in `|| true`, so a failed listing or download of the Release's `SHA256SUMS.txt` read as "no prior sums" and the decision became an upload over the published ZIPs. The Release's assets are now listed first; a failed listing fails the step, a Release without `SHA256SUMS.txt` is a first run, and a listed `SHA256SUMS.txt` that cannot be downloaded fails the step too. The setup-node step also turns the package-manager cache off (a restored cache is a poisoning path into a job that can write contents). The same adoption brings the canon's current `decide-upload`, `asset-upload-mode`, `prune-release-zips`, `verify-release-shape` and `release-shape` scripts with their tests, and a conservative-cap note for the 200-character description trim (the README's wording already matches).
+- **Config comment stripping stays fast on malformed input:** an unclosed string, a trailing backslash or an unclosed block comment is now consumed in one pass and left in place, so a malformed config still fails to parse as before and a well-formed one reads exactly as before (`hooks/coalface-conductor.js`, `scripts/lib/jsonc.mjs`).
+- **A config file larger than 1 MiB is not read:** the conductor hook reads it as the defaults, silently; `scripts/configure.mjs` names the file in one line, `FAIL <path>: config is larger than 1 MiB, so it is not read; nothing was written`, and writes nothing; `scripts/verify.mjs` names the file the same way.
 
 ## [0.14.8] - 2026-10-17
 

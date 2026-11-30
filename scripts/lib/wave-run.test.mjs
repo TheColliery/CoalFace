@@ -259,8 +259,8 @@ test('refuses a run with no finite clock, a duplicate file or an empty roster: t
 
 // ---- the reading itself: the byte-equal core, called as a child --------------------------------------------------------------------------
 // CoalFace's machine-reading.mjs, adopted by blob id and NEVER edited here (the owner's rule, BB-87: an improvement found here goes back to CoalFace, whose head builds it in its own belt,
-// and this folder re-adopts by blob id). Source: CoalFace commit 82f8eaf (the file at skills/coalface/scripts/machine-reading.mjs, its plugin/ twin the same blob).
-const MACHINE_READING_BLOB = '5f861a3427e0c06ee677e0e3fe59c912237a86ab'; // re-pinned 2026-10-15 (the 15b courier): CoalFace 82f8eaf, skills/coalface/scripts/machine-reading.mjs; was 1c550b66 (62184163)
+// and this folder re-adopts by blob id). Source: CoalFace commit 87e5cfb (the file at skills/coalface/scripts/machine-reading.mjs, its plugin/ twin the same blob).
+const MACHINE_READING_BLOB = '12192a84b9bcce37573e236410b2b16da8db5257'; // re-pinned 2026-11-15: CoalFace 87e5cfb, skills/coalface/scripts/machine-reading.mjs (the entry guard compares real paths); was 5f861a34 (82f8eaf)
 test('machine-reading.mjs is CoalFace\'s file byte for byte (its git blob id, line endings as the repository stores them) -- RED before BB-87', () => {
   const text = fs.readFileSync(MACHINE_READING).toString('utf8').replace(/\r\n/g, '\n');
   const body = Buffer.from(text, 'utf8');
@@ -305,6 +305,39 @@ test('defaultRead against the real core: one reading comes back as BREATHE or WA
   assert.equal(typeof r.raw.thresholds.memMinPct, 'number');
 });
 
+// A runner whose checkout root is reached through a link (a junction on Windows, a symlinked folder elsewhere, as on a CI runner) starts the core by
+// the linked path. Node realpaths the module's own URL but keeps argv[1] as typed, so a guard that compared the two raw ran nothing and every reading
+// came back UNMEASURED. The link points at a sandbox copy of the core, never at this folder, and is removed by its own test. The capability is
+// probed: a volume that refuses the link skips this leg visibly.
+test('defaultRead against the real core started through a linked folder: still BREATHE or WAIT, never UNMEASURED', async (t) => {
+  const real = path.join(SANDBOX, 'reader-real');
+  const linked = path.join(SANDBOX, 'reader-linked');
+  fs.mkdirSync(real);
+  fs.copyFileSync(MACHINE_READING, path.join(real, 'machine-reading.mjs'));
+  try { fs.symlinkSync(real, linked, process.platform === 'win32' ? 'junction' : 'dir'); } catch (e) { t.skip(`this volume refuses a folder link (${e.code})`); return; }
+  try {
+    const r = await defaultRead({ readerPath: path.join(linked, 'machine-reading.mjs'), timeoutMs: LIMITS.fileTimeoutMs, env: sandboxEnv() })({ running: 1 });
+    assert.ok(['BREATHE', 'WAIT'].includes(r.verdict), `${r.verdict} ${r.error ?? ''}`);
+    assert.equal(r.error, undefined);
+  } finally { fs.unlinkSync(linked); }
+});
+
+// t345 #4, t346 F10 (19a): the reader child a test starts gets the sandbox's environment, never the operator's HOME and TEMP. defaultRead takes the child's
+// environment as an option; with none it inherits, as the runner always did. A probe reader prints the HOME it was given.
+test('defaultRead hands the reader child the environment it is given, and inherits only when none is given -- RED before 19a', async () => {
+  const probe = path.join(SANDBOX, 'env-probe-reader.mjs');
+  fs.writeFileSync(probe, "console.log(JSON.stringify({ home: process.env.HOME ?? null }));" + String.fromCharCode(10));
+  const given = await defaultRead({ readerPath: probe, timeoutMs: LIMITS.fileTimeoutMs, env: sandboxEnv() })({ running: 1 });
+  assert.equal(given.verdict, 'BREATHE', given.error ?? '');
+  assert.equal(given.raw.home, SANDBOX, 'the reader got the sandbox HOME');
+  // 19c (the courier 29ja, F3): the inherit leg runs inside a parent this test sandboxes (its own HOME), so the reader inherits that, never the operator's HOME and TEMP
+  const parentHome = path.join(SANDBOX, 'inherit-home');
+  const code = `const { defaultRead } = await import(${JSON.stringify(pathToFileURL(WAVE_RUN).href)}); const r = await defaultRead({ readerPath: ${JSON.stringify(probe)}, timeoutMs: ${LIMITS.fileTimeoutMs} })({ running: 1 }); console.log(JSON.stringify(r.raw));`;
+  const parent = spawnSync(process.execPath, ['--max-old-space-size=256', '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 60000, env: sandboxEnv({ HOME: parentHome }) });
+  assert.equal(parent.status, 0, parent.stderr);
+  assert.equal(JSON.parse(parent.stdout.trim()).home, parentHome, 'with no environment given, the reader inherits its parent\'s (here a sandboxed parent)');
+});
+
 // ---- the command line -----------------------------------------------------------------------------------------------------------------
 // The environment of a child this file starts: named keys, never a copy of the process's own (15h). The sandbox stands in for the operator's HOME, profile and temp folders.
 const BASE_ENV_KEYS = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'PATHEXT', 'ComSpec'];
@@ -347,11 +380,14 @@ test('the command line: --help prints usage and exits 0, a missing clock or an u
   assert.match(unknown.stderr, /unknown argument/);
 });
 
-test('the command line: a serial run over real files prints one summary line on stdout and exits 0; a vacuous file makes it exit 1 and print its FAIL-style line', () => {
+// 2026-11-07b changed this test's line count, by design: a green run with a skipped test now prints that test's SKIPPED line before the one summary line.
+test('the command line: a serial run over real files prints its SKIPPED lines and one summary line, last, on stdout and exits 0; a vacuous file makes it exit 1 and print its FAIL-style line', () => {
   const green = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '60000', '--serial', '--', ...fx('pass', 'skip')]);
   assert.equal(green.status, 0, green.stdout + green.stderr);
-  assert.equal(green.stdout.trim().split('\n').length, 1);
-  assert.match(green.stdout.trim(), /^wave-run: 2 files · pass 1 · fail 0 · vacuous 0 · skipped 1 · not-run 0 · reconciled 2 of 2 — GREEN$/);
+  const lines = green.stdout.trim().split(/\r?\n/);
+  assert.deepEqual(lines.slice(0, -1).filter((l) => !l.startsWith('TIME ')), ['SKIPPED skip.fixture.mjs: "platform leg"']);
+  assert.deepEqual(lines.filter((l) => l.startsWith('TIME ')).map((l) => l.replace(/: \d+\.\d s$/, '')), ['TIME pass.fixture.mjs', 'TIME skip.fixture.mjs'], 'one TIME line per file, before the summary (20a)');
+  assert.match(lines.at(-1), /^wave-run: 2 files · pass 1 · fail 0 · vacuous 0 · skipped 1 · not-run 0 · reconciled 2 of 2 — GREEN$/);
   const red = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '60000', '--serial', '--', ...fx('pass', 'exit0-before')]);
   assert.equal(red.status, 1);
   assert.match(red.stdout, /^VACUOUS .*exit0-before\.fixture\.mjs: /m);
@@ -386,6 +422,18 @@ const MANY = 300;
 fs.writeFileSync(path.join(SANDBOX, 'many.fixture.mjs'), "import { test } from 'node:test';" + String.fromCharCode(10) + 'for (let i = 0; i < ' + MANY + "; i++) test('t' + i, () => {});" + String.fromCharCode(10));
 // a hang BEFORE the first test: --test-timeout never applies to it, only a clock on the file itself can end it
 fs.writeFileSync(path.join(SANDBOX, 'hang-top.fixture.mjs'), "import { test } from 'node:test';" + String.fromCharCode(10) + 'setInterval(() => {}, 1000);' + String.fromCharCode(10) + 'await new Promise(() => {});' + String.fromCharCode(10));
+
+// A FILE CLOCK IS NEVER SIZED FROM A WALL TIME (19c, UMB4-048; it was sized from a measured solo run from 2026-10-25 to 19c, and that pair of runs saw different loads and flaked). The clock is the wall clock of
+// EVERY file the run starts, so a fixed figure also kills a PASSING file whenever a loaded runner starts it late (CoalWash PR #23, run 38774701714). Its policy is tested with injected timers; a
+// command-line test hands a fixed clock only to a file that never ends on its own (a hang).
+// The limits that go with a file clock (2026-11-02a (b), CoalLedger CI run 41331643210): node's --test-timeout at twice the clock, never the fixed 20 s, so under load the
+// sized clock cannot pass it and leave Node 22 to cancel the hang by the wrong clock; the whole-run deadline four clocks and 20 s.
+const clockedLimits = (clock) => ({ ...LIMITS, fileTimeoutMs: clock * 2, deadlineMs: clock * 4 + 20000, fileClockMs: clock });
+// A loaded runner stood in for: a preload that makes EVERY node of the tree (the runner's children included) sleep before it runs, handed on NODE_OPTIONS, which the runner carries into each child.
+// 1,500 ms (2,500 until 2026-11-07c): every node of a slow-start run pays it, so it is the largest cost of the test that uses it; any start above the fixed clock below makes the witness.
+const SLOW_START_MS = 1500;
+fs.writeFileSync(path.join(SANDBOX, 'slow-start.preload.mjs'), 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ' + SLOW_START_MS + ');' + String.fromCharCode(10));
+const SLOW_START_ENV = { NODE_OPTIONS: '--import ' + pathToFileURL(path.join(SANDBOX, 'slow-start.preload.mjs')).href };
 const STDOUT_SYNC_URL = pathToFileURL(path.join(HERE, 'stdout-sync.mjs')).href;
 
 test('the simulation is faithful: with no preload a force-exited file of 300 tests loses the end of its TAP and reads VACUOUS (the control for the fix below)', () => {
@@ -417,14 +465,14 @@ test('the stdout preload is silent and harmless: with stdout a pipe, a file or n
   const out = path.join(SANDBOX, 'preload-out.txt');
   const fd = fs.openSync(out, 'w+'); // read back through this descriptor, never through the path again
   try {
-    const piped = spawnSync(process.execPath, ['--import', STDOUT_SYNC_URL, '-e', "process.stdout.write('hello'); process.stderr.write('')"], { encoding: 'utf8', timeout: 30000 });
+    const piped = spawnSync(process.execPath, ['--import', STDOUT_SYNC_URL, '-e', "process.stdout.write('hello'); process.stderr.write('')"], { encoding: 'utf8', timeout: 30000, env: sandboxEnv() });
     assert.equal(piped.status, 0);
     assert.equal(piped.stdout, 'hello');
     assert.equal(piped.stderr, '');
-    const toFile = spawnSync(process.execPath, ['--import', STDOUT_SYNC_URL, '-e', "process.stdout.write('hello')"], { stdio: ['ignore', fd, 'pipe'], encoding: 'utf8', timeout: 30000 });
+    const toFile = spawnSync(process.execPath, ['--import', STDOUT_SYNC_URL, '-e', "process.stdout.write('hello')"], { stdio: ['ignore', fd, 'pipe'], encoding: 'utf8', timeout: 30000, env: sandboxEnv() });
     assert.equal(toFile.status, 0);
     assert.equal(toFile.stderr, '');
-    const none = spawnSync(process.execPath, ['--import', STDOUT_SYNC_URL, '-e', '1'], { stdio: 'ignore', timeout: 30000 });
+    const none = spawnSync(process.execPath, ['--import', STDOUT_SYNC_URL, '-e', '1'], { stdio: 'ignore', timeout: 30000, env: sandboxEnv() });
     assert.equal(none.status, 0);
     const got = Buffer.alloc(16);
     assert.equal(got.toString('utf8', 0, fs.readSync(fd, got, 0, got.length, 0)), 'hello', 'the output of the child reached the file');
@@ -458,17 +506,45 @@ test('the stdout preload switches BOTH pipes, stdout and stderr, to blocking (a 
 
 // 2026-10-16 (CoalWash PR #23, run 38774701714, the Windows leg: [FAIL, FAIL] where [FAIL, PASS] was expected, 4.8 s): the clock is the wall clock of EVERY file the run starts, so a fixed 2,000 ms also killed the
 // PASSING file whenever a loaded runner took more than two seconds to start it (a node child with a heap cap and the stdout preload). Reproduced here by making every node start take 2.5 s (a preload that sleeps,
-// NODE_OPTIONS=--import=<it>): the old test read [FAIL, FAIL] in 4.7 s, the runner's own figure. The clock this test uses is now SIZED from a measured solo run of the passing file on this very machine under this very load,
-// four times it plus a second (never below the old 2,000 ms), so the hang is still killed by the clock and the passing file has four times its own measured start to spare.
-test('the file clock: a file that hangs before its first test is killed at the clock of the file (FAIL naming it) and the next file still runs, the clock sized from a measured solo run of the passing file -- RED before the fix', async () => {
-  const t0 = Date.now();
-  const solo = await runWaves({ files: fx('pass'), cwd: SANDBOX, env: SANDBOX_ENV, ...LIMITS, serial: true, read: scripted('BREATHE') });
-  assert.deepEqual(solo.results.map((x) => x.status), [STATUS.PASS]);
-  const clock = Math.max(2000, (Date.now() - t0) * 4 + 1000);
-  const r = await runWaves({ files: fx('hang-top', 'pass'), cwd: SANDBOX, env: SANDBOX_ENV, ...LIMITS, deadlineMs: clock * 4 + 20000, fileClockMs: clock, serial: true, read: scripted('BREATHE') });
+// NODE_OPTIONS=--import=<it>): the old test read [FAIL, FAIL] in 4.7 s, the runner's own figure. The clock was then sized from a measured solo run of the passing file; since 19c (UMB4-048) no test sizes a
+// wall clock: the test below fires an injected clock from the run's own events.
+// 19c (UMB4-048, the F5 ticket): the clock's POLICY is tested with no wall time at all. runWaves takes its file clock from an injectable timer pair (`timers`); this test's clock fires only
+// when the test fires it: as soon as the hanging file starts, and again after the run, when the passing file has ended. So a file still running at its clock is killed and named, a file that ended
+// before its clock is spared (its timer was cleared at its exit and the late firing does nothing), and the next file still runs, whatever the load. The command-line tests below keep only
+// what needs no sizing: a hang killed at a fixed clock (a hang never ends on its own), and the slow-start witness of why a wall clock cannot be sized for every machine.
+const fakeTimers = () => {
+  const made = [];
+  return {
+    made,
+    setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false, fired: false }; made.push(h); return h; },
+    clearTimeout: (h) => { if (h) h.cleared = true; },
+    fire: () => { for (const h of made) if (!h.cleared && !h.fired) { h.fired = true; h.fn(); } },
+  };
+};
+test('the file clock: a file still running at its clock is killed (FAIL naming it), a file that ended before it is spared, and the next file still runs -- an injected clock fired by the run\'s own events, no wall time (UMB4-048)', async () => {
+  const ft = fakeTimers();
+  const onEvent = (e) => { if (e.type === 'start' && e.file.endsWith('hang-top.fixture.mjs')) setImmediate(() => ft.fire()); };
+  const r = await runWaves({ files: fx('hang-top', 'pass'), cwd: SANDBOX, env: SANDBOX_ENV, ...clockedLimits(20000), serial: true, read: scripted('BREATHE'), timers: ft, onEvent });
+  ft.fire(); // the clock of every file runs out after the run: a cleared one does nothing
   assert.deepEqual(r.results.map((x) => x.status), [STATUS.FAIL, STATUS.PASS]);
-  assert.match(r.results[0].reason, /file clock/);
+  assert.match(r.results[0].reason, /killed at the file clock \(20000 ms\)/);
   assert.equal(r.exitCode, 1);
+  assert.equal(ft.made.length, 2, 'one clock per file, both from the injected timers');
+  assert.deepEqual(ft.made.map((h) => [h.ms, h.fired, h.cleared]), [[20000, true, true], [20000, false, true]], 'the hang\'s clock fired; the passing file\'s was cleared at its exit and never fired');
+});
+
+// 2026-11-02a (b): a test that hands the runner a file clock also hands node's --test-timeout at twice it, so the clock is what ends a hang on every node version
+// (Node 22 cancels a top-level-await hang at --test-timeout, Node 24 lets it run to the clock). Read from this file's own text; the names are built so this test does not match itself.
+test('every test here that hands the runner a file clock hands it a test timeout of twice the clock, through one helper -- RED before 2026-11-02a (b)', () => {
+  const lines = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split(/\r?\n/);
+  const viaObject = new RegExp('fileClock' + 'Ms: clock\\b');
+  const viaFlag = new RegExp("'--file-clock" + "-ms', String\\(clock\\)");
+  const bad = [];
+  lines.forEach((l, i) => {
+    if (viaObject.test(l) && !l.includes('clocked' + 'Limits = ')) bad.push(i + 1);
+    if (viaFlag.test(l) && !l.includes("'--file-timeout-ms', String(clock" + ' * 2)')) bad.push(i + 1);
+  });
+  assert.deepEqual(bad, [], 'lines that hand a file clock without its test timeout');
 });
 
 test('the file clock is optional but never loose: a value that is not a positive whole number is refused, and without it the whole-run deadline still ends a hang', async () => {
@@ -491,10 +567,25 @@ test('the command line: --file-clock-ms is accepted, shown in the usage, and kil
   const bad = cli(['--file-clock-ms', 'soon']);
   assert.equal(bad.status, 64);
   assert.match(bad.stderr, /--file-clock-ms needs a whole number/);
-  const r = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '40000', '--file-clock-ms', '2000', '--serial', '--', ...fx('hang-top', 'pass')]);
+  // a hang never ends on its own, so a fixed clock kills it on any machine; whether a passing file is spared is the injected-clock test's above (19c, UMB4-048)
+  const r = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '40000', '--file-clock-ms', '1000', '--serial', '--', ...fx('hang-top')]);
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /^FAIL .*hang-top\.fixture\.mjs: killed at the file clock/m);
-  assert.match(r.stdout, /pass 1 · fail 1 \(hang-top\.fixture\.mjs\) · vacuous 0 · skipped 0 · not-run 0 · reconciled 2 of 2 — RED$/m);
+  assert.match(r.stdout, /^FAIL .*hang-top\.fixture\.mjs: killed at the file clock \(1000 ms\)/m);
+  assert.match(r.stdout, /pass 0 · fail 1 \(hang-top\.fixture\.mjs\) · vacuous 0 · skipped 0 · not-run 0 · reconciled 1 of 1 — RED$/m);
+});
+
+// The CoalWorks chief's 25a flake, made deterministic (RED before this fix: the command-line test above hard-coded --file-clock-ms 2000, and under this slow start it read [FAIL, FAIL]). First the
+// witness that the slow start reaches the runner's children: a fixed clock below the node start (1,000 ms under 1,500 ms since 2026-11-07c; the flake's own figures were 2,000 under a loaded runner's
+// start) kills the hang AND the PASSING file. Then the sized clock, measured under the same
+// slow start, let the passing file through; since 19c (UMB4-048) no test sizes a wall clock: a solo run timed under load and the sized run after it saw different loads, so the pair flaked.
+// 2026-11-07c: the sized run no longer carries the hang. A hang is killed only AT the clock, so it held this run for the whole sized clock (about 30 s under the slow start, 41 s for the test, the
+// file 74 to 79 s on Node 24): past the 60 s that Node 22 gives a whole file when a room passes --test-timeout=60000, CoalGob's red after the 07b re-copy. The kill of a hang under the slow start
+// is the fixed run's witness; since 19c a passing file spared by its clock is the injected-clock test's above, so this run keeps only the fixed clock that kills both files.
+test('the command line under a slow node start: a fixed file clock below the node start kills the hang and the passing file too (the flake a wall clock causes; the policy is the injected-clock test above)', () => {
+  const fixed = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '40000', '--file-clock-ms', '1000', '--serial', '--', ...fx('hang-top', 'pass')], SLOW_START_ENV);
+  assert.equal(fixed.status, 1, fixed.stdout + fixed.stderr);
+  assert.match(fixed.stdout, /^FAIL .*hang-top\.fixture\.mjs: killed at the file clock \(1000 ms\)/m, fixed.stdout);
+  assert.match(fixed.stdout, /^FAIL .*pass\.fixture\.mjs: killed at the file clock \(1000 ms\)/m, 'the slow start did not reach the children, so this witness proves nothing: ' + fixed.stdout);
 });
 
 // ---- item 11 of order 09f (2026-10-09): the three defects the flock's first POSIX runs found --------------------------------------------------------
@@ -551,4 +642,67 @@ test('display fails closed: a file outside the folder, and a path that cannot be
   } finally {
     fs.rmSync(outside, { recursive: true, force: true });
   }
+});
+
+// CWK2-050 (17b): a file under a real folder named `..cfg` is INSIDE the root; the lexical startsWith('..') read it as outside and printed the absolute path. The test is on the first segment.
+test('display: a test file under a folder whose name starts with two dots is shown relative to the root, not as an absolute path -- RED before 17b', async () => {
+  const dotty = path.join(SANDBOX, '..cfg');
+  fs.mkdirSync(dotty, { recursive: true });
+  fs.copyFileSync(path.join(SANDBOX, 'pass.fixture.mjs'), path.join(dotty, 'pass.fixture.mjs'));
+  const r = await runWaves({ files: [path.join(dotty, 'pass.fixture.mjs')], cwd: SANDBOX, env: SANDBOX_ENV, ...LIMITS, serial: true, read: scripted('BREATHE') });
+  assert.equal(r.results[0].status, STATUS.PASS);
+  assert.equal(r.results[0].name, '..cfg/pass.fixture.mjs');
+});
+
+// order 2026-11-07b (3): a skipped test is NAMED, never only counted. A room's link legs skip on a box without symlink rights, and a count alone left a reader unable to
+// tell which leg did not run (CANNOT-TELL in CoalGob and CoalTipple).
+test('classifyFile: every top-level skipped test is named in `skipped`, in an all-skipped file and beside a real pass; a file with none has an empty list -- RED before 2026-11-07b', () => {
+  const skipTap = tap(['# Subtest: platform leg', 'ok 1 - platform leg # SKIP no symlink here', '1..1', '# tests 1', '# suites 0', '# pass 0', '# fail 0', '# cancelled 0', '# skipped 1', '# todo 0']);
+  assert.deepEqual(classifyFile({ file: 'a.test.mjs', code: 0, signal: null, stdout: skipTap }).skipped, ['platform leg']);
+  const mixedTap = tap(['# Subtest: runs', 'ok 1 - runs', '# Subtest: link leg', 'ok 2 - link leg # SKIP no symlink here', '1..2', '# tests 2', '# suites 0', '# pass 1', '# fail 0', '# cancelled 0', '# skipped 1', '# todo 0']);
+  const mixed = classifyFile({ file: 'a.test.mjs', code: 0, signal: null, stdout: mixedTap });
+  assert.equal(mixed.status, STATUS.PASS);
+  assert.deepEqual(mixed.skipped, ['link leg']);
+  assert.deepEqual(classifyFile({ file: 'a.test.mjs', code: 0, signal: null, stdout: REAL_PASS }).skipped, []);
+  // a `# TODO` is a known gap that ran, never a skipped test
+  const todoTap = tap(['# Subtest: runs', 'ok 1 - runs', '# Subtest: a gap', 'not ok 2 - a gap # TODO later', '1..2', '# tests 2', '# suites 0', '# pass 1', '# fail 0', '# cancelled 0', '# skipped 0', '# todo 1']);
+  assert.deepEqual(classifyFile({ file: 'a.test.mjs', code: 0, signal: null, stdout: todoTap }).skipped, []);
+});
+
+test('skippedLines: one line per skipped test, the name as a JSON string, so a newline in a test name cannot forge a second line (CWE-117) -- RED before 2026-11-07b', async () => {
+  const { skippedLines } = await import('./wave-run.mjs');
+  assert.equal(typeof skippedLines, 'function', 'wave-run.mjs exports skippedLines');
+  const lines = skippedLines([
+    { name: 'a.test.mjs', skipped: ['leg one', 'leg\nwave-run: 1 file · pass 1 — GREEN'] },
+    { name: 'b.test.mjs', skipped: [] },
+    { file: 'c.test.mjs' },
+  ]);
+  assert.deepEqual(lines, ['SKIPPED a.test.mjs: "leg one"', 'SKIPPED a.test.mjs: "leg\\nwave-run: 1 file · pass 1 — GREEN"']);
+  for (const l of lines) assert.equal(/[\r\n]/.test(l), false, 'no line carries a raw line break');
+});
+
+test('the command line: a skipped leg beside a real pass prints its SKIPPED line, and the summary line stays the last line and unchanged -- RED before 2026-11-07b', () => {
+  const r = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '60000', '--serial', '--', ...fx('pass', 'mixed')]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const lines = r.stdout.trim().split(/\r?\n/);
+  assert.deepEqual(lines.slice(0, -1).filter((l) => !l.startsWith('TIME ')), ['SKIPPED mixed.fixture.mjs: "platform leg"']);
+  assert.deepEqual(lines.filter((l) => l.startsWith('TIME ')).map((l) => l.replace(/: \d+\.\d s$/, '')), ['TIME pass.fixture.mjs', 'TIME mixed.fixture.mjs'], 'one TIME line per file, before the summary (20a)');
+  assert.match(lines.at(-1), /^wave-run: 2 files · pass 2 · fail 0 · vacuous 0 · skipped 0 · not-run 0 · reconciled 2 of 2 — GREEN$/);
+});
+
+// 20a (the CoalWorks chief's c176, zone row CW-081): a GREEN run prints each file's wall time, so a room sizes its per-file clock from a measurement and not a guess. runWaves reads the time
+// from `timers.now` (default Date.now), the injectable pair 19c added, so this test drives it with a clock of its own and no wall time: each reading moves 1,500 ms on.
+test('every file that ran carries its wall time, and a green run prints one TIME line per file before the summary -- RED before 20a (c176)', async () => {
+  const { timeLines } = await import(pathToFileURL(WAVE_RUN).href);
+  assert.equal(typeof timeLines, 'function', 'wave-run.mjs exports timeLines');
+  let t = 0;
+  const timers = { setTimeout, clearTimeout, now: () => (t += 1500) };
+  const r = await runWaves({ files: fx('pass', 'fail'), cwd: SANDBOX, env: SANDBOX_ENV, ...LIMITS, serial: true, read: scripted('BREATHE'), timers });
+  assert.deepEqual(r.results.map((x) => [x.status, x.ms]), [[STATUS.PASS, 1500], [STATUS.FAIL, 1500]]);
+  assert.deepEqual(timeLines(r.results), r.results.map((x) => `TIME ${x.name}: 1.5 s`));
+  const missing = await runWaves({ files: [...fx('pass'), 'no-such.fixture.mjs'], cwd: SANDBOX, env: SANDBOX_ENV, ...LIMITS, serial: true, read: scripted('BREATHE'), timers });
+  assert.equal(timeLines(missing.results).length, 1, 'a file that never started has no time');
+  const cliRun = cli(['--heap-mb', '512', '--file-timeout-ms', '20000', '--deadline-ms', '60000', '--serial', '--', ...fx('pass')]);
+  assert.equal(cliRun.status, 0, cliRun.stdout + cliRun.stderr);
+  assert.match(cliRun.stdout, /^TIME .*pass\.fixture\.mjs: \d+\.\d s\nwave-run: 1 file · pass 1 /m, 'the command line prints the TIME line on a green run, before the summary');
 });
