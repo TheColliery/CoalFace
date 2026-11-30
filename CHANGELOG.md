@@ -4,19 +4,19 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
-## [0.15.19] - 2026-11-30
+## [0.15.19] - 2026-12-01
 
 Git timeouts fail by name, and the update stamp is never written in place
 
 ### Fixed
-- **A git child that hits its deadline is a FAIL with its own cause.** The pointer gate's git calls had no bound, and a deadline was read as "not a git repository" or as a skip. Each git call now has a 30-second bound; a deadline fails the pointer check as a deadline, and the named skip stays only for a missing git and a real non-repository status. — test: scripts/lib/git-deadline.test.mjs
+- **A git child that hits its deadline is a FAIL with its own cause.** Two of the pointer gate's four git calls had no bound, and a deadline was read as "not a git repository" or as a skip. All four now share one named 30-second bound; a deadline fails the pointer check as a deadline, and the named skip stays only for a missing git and a real non-repository status. — test: scripts/lib/git-deadline.test.mjs
 - **A `git check-ignore` deadline is named as a deadline.** It was reported as a spawn failure. — test: scripts/lib/pointer-check.test.mjs
 - **The pin checker and verify load their library modules inside the try that uses them.** A missing module gave a link-time crash with no FAIL line and no summary; it now fails by name. — test: scripts/skill-evaluator-pin.test.mjs, scripts/verify.test.mjs
 - **A failed probe is named with its code, never read as "no earlier backup".** An `lstat` of the backup that failed for any reason but "not found" was reported as no earlier backup; the migration now says it could not check, with the code, and a failed backup read-back names its code. — test: scripts/configure-migrate.test.mjs
 - **A temp file the repo write could not remove is named in the refusal.** — test: scripts/lib/repo-fs.test.mjs
 - **Config-key FAIL lines come out in code-unit order.** The unresolved tokens were sorted by locale, so the order could differ between machines. — test: scripts/lib/config-keys.test.mjs
 - **The update stamp is written through a temp file and renamed, never in place.** A link planted at the stamp path is replaced as an entry and not written through; a failed write leaves the old stamp. — test: scripts/lib/hooks.test.mjs
-- **The v0.15.18 tag carried a test whose pattern failed the gate.** The shipped code was unaffected; the pattern was fixed in `f4fa690`, after the tag.
+- **The v0.15.18 tag carried a test whose pattern failed the gate.** The shipped code was unaffected; the pattern was fixed in `f4fa690`, after the tag. — test: none (a docket line for a past tag; no code changed)
 
 ### Changed
 - **CI runs the gate on Node 26 as well as 22 and 24.** Node 26 has been an Active LTS line since 2026-10-28. — `.github/workflows/ci.yml`
