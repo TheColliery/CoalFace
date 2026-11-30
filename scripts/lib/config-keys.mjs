@@ -310,7 +310,8 @@ export function checkConfigKeys({
   findings.push({ level: 'SKIP', msg: 'coverage: ' + cov.join(' · ') });
 
   // THE CHECK. A named token must resolve, or be declared.
-  for (const [tok, files] of [...seen].sort((a, b) => a[0].localeCompare(b[0]))) {
+  // 30a R-036: code-unit order (node/runtime.md section 9), never localeCompare, so the FAIL lines do not depend on the machine's locale.
+  for (const [tok, files] of [...seen].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
     if (known.has(tok) || tableReported.has(tok)) continue;
     if (Object.hasOwn(notConfig, tok) || Object.hasOwn(pending, tok)) continue;
     findings.push({
