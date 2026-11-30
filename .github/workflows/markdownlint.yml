@@ -1,0 +1,36 @@
+name: markdownlint
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.md'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**.md'
+
+# cancel-in-progress: TRUE -- a lint run reads files and publishes nothing, so a
+# superseded run has no partial state to leave behind (CWK-058, canon's `concurrency:`
+# bullet).
+concurrency:
+  group: markdownlint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # sized from the measured run times of the last 25 runs (R14, 2026-10-02), roughly 5x the max (max 18 s)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # This job pushes nothing, so the workflow token has no business staying in .git/config for the
+          # rest of the job, readable by every later step (SKILL-REPO-PATTERN.md, Layer 5).
+          persist-credentials: false
+      - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
+        continue-on-error: true  # report-only: a focused markdownlint cleanup is a separate pass
+        with:
+          globs: '**/*.md'
