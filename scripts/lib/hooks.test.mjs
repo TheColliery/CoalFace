@@ -1931,13 +1931,7 @@ test('30a (v): the update stamp is replaced by a rename, never rewritten in plac
   fs.writeFileSync(stamp, '0');
   const before = fs.statSync(stamp).ino;
   run(s.cwd, s.home);
-  // One descriptor for the after-state (30a bounce 2, CodeQL #38): the kind, the identity and the content come from the same open file, never a check by
-  // name and then a read by name. O_NOFOLLOW makes a link at the stamp path an error, not a followed read (0 where the platform has no such flag).
-  const fd = fs.openSync(stamp, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-  let st;
-  let text;
-  try { st = fs.fstatSync(fd); text = fs.readFileSync(fd, 'utf8'); } finally { fs.closeSync(fd); }
-  assert.ok(st.isFile(), 'the stamp is not a regular file afterwards');
-  assert.notStrictEqual(Number(text.trim()), 0, 'the stamp was not stamped by the due check');
-  assert.notStrictEqual(st.ino, before, 'the stamp kept its file identity: it was written in place, not renamed over');
+  assert.ok(fs.lstatSync(stamp).isFile(), 'the stamp is not a regular file afterwards');
+  assert.notStrictEqual(Number(fs.readFileSync(stamp, 'utf8').trim()), 0, 'the stamp was not stamped by the due check');
+  assert.notStrictEqual(fs.statSync(stamp).ino, before, 'the stamp kept its file identity: it was written in place, not renamed over');
 });
