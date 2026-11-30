@@ -9,7 +9,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gitEnv } from './lib/git-env.mjs';
 
 const REPO = 'NVIDIA/SkillEvaluator';
 const DEFAULT_WORKFLOW = '.github/workflows/skill-checks.yml';
@@ -191,8 +190,10 @@ export function planMove({ workflowText, version, release, bundleText, releaseJs
   return { ok: true, text, problems: [] };
 }
 
-function readTagCommit(version) {
+async function readTagCommit(version) {
   try {
+    // 30a class (ii): the lib loads inside the try that consumes it (node/runtime.md section 1). A load failure reads as the fail-closed tag line below.
+    const { gitEnv } = await import('./lib/git-env.mjs');
     const out = execFileSync('git', ['ls-remote', `https://github.com/${REPO}`, `refs/tags/v${version}`, `refs/tags/v${version}^{}`], {
       encoding: 'utf8',
       timeout: TIMEOUT_MS,
@@ -302,7 +303,7 @@ async function moveMain(args) {
   const release = await readRelease(version);
   const bundleText = await readBundle(version);
   const releaseJsonText = await readReleaseJson(version);
-  const tagCommit = readTagCommit(version);
+  const tagCommit = await readTagCommit(version);
   const rj = releaseJsonText ? parseReleaseJson(releaseJsonText) : null;
   const blobAtTag = await readBlobSha(tagCommit);
   const blobAtRef = rj ? await readBlobSha(rj.workflowRef) : null;
@@ -364,7 +365,7 @@ async function main() {
   let tagCommit = null;
   let bundleText = null;
   if (version) {
-    tagCommit = readTagCommit(version);
+    tagCommit = await readTagCommit(version);
     bundleText = await readBundle(version);
   }
   const result = checkPin({ workflowText, tagCommit, bundleText });

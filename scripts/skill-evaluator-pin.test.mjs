@@ -444,3 +444,20 @@ test('CLI: --move with no version exits 64 and prints the usage on stderr', (t) 
   assert.match(r.stderr, /usage:/);
   assert.equal(r.stdout, '');
 });
+
+// ---------------------------------------------------------------- 30a class (ii): the pin checker ALONE in an empty tree names its failure
+// node/runtime.md section 1: its lib import is loaded inside the try that consumes it, so a missing lib cannot link-crash the checker. Copied ALONE into
+// an empty tree with no workflow file, it must print a FAIL line by name, exit non-zero, and print no link error and no stack frame.
+test('30a (ii): skill-evaluator-pin.mjs copied ALONE into an empty tree FAILs by name, never a link error or a stack frame', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'coalface-pin-alone-'));
+  try {
+    fs.copyFileSync(MODULE, path.join(tmp, 'skill-evaluator-pin.mjs'));
+    const r = spawnSync(process.execPath, [path.join(tmp, 'skill-evaluator-pin.mjs')], { encoding: 'utf8', timeout: 20000, env: childEnv(t) });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout, /^FAIL skill-evaluator pin: /m);
+    assert.doesNotMatch(r.stdout + r.stderr, /ERR_MODULE_NOT_FOUND/);
+    assert.doesNotMatch(r.stdout + r.stderr, /\n\s+at .+\(.+:\d+:\d+\)/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
