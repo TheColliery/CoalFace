@@ -33,7 +33,7 @@ git tag -v "$(git describe --tags --abbrev=0)"
 The clean `plugin/` distribution is generated from source by `node scripts/build-plugin.mjs`; `node scripts/verify.mjs` checks the dist is in sync **both directions** (stale files AND dist-only orphans)—byte-exact, with a CRLF/LF-normalized fallback on text files only (so a checkout's line-ending doesn't false-flag byte-identical content)—the manifests are valid, the factory config matches the schema, and the issue-template version pins are current. `node scripts/test.mjs` runs the zero-dependency unit + hermetic-hook tests. Zero dependencies—no lockfile, nothing to `npm audit`.
 
 <!-- version-transition: SkillSpector scan—the re-scan is meant to fire when this room's version is bumped (gated by a baseline diff), but no workflow or script in this repo wires that yet, so a re-scan is run by hand; a genuinely new attack surface is a second trigger, by hand. Record the version/score/date/commit here only after a real scan, and REPLACE this section, never append to it. -->
-## Independent Scanning — NVIDIA SkillSpector
+## Independent Scanning: NVIDIA SkillSpector
 
 CoalFace is evaluated against [NVIDIA SkillSpector](https://github.com/NVIDIA/skillspector), run locally through `uvx` (`uvx --from git+https://github.com/NVIDIA/skillspector.git skillspector scan <plugin> --format json`; no install), static stage only (`--no-llm`, the documented false-positive-prone baseline).
 
@@ -55,7 +55,7 @@ Both hooks—`hooks/coalface-conductor.js` (Claude Code, SessionStart) and `hook
 
 Honest scope: no formal verification, no crypto-at-rest, no "military-grade" claim.
 
-## Security by Design — the Swarm
+## Security by Design: the Swarm
 
 The discipline itself is the safety mechanism:
 
