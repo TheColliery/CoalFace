@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const REPO = 'NVIDIA/SkillEvaluator';
 const DEFAULT_WORKFLOW = '.github/workflows/skill-checks.yml';
@@ -377,7 +377,31 @@ async function main() {
   process.exitCode = result.ok ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// 30a bounce 1 (macOS CI red on ed996dd): Node realpaths the entry module, argv[1] keeps the caller's spelling (a link's), so the two sides go through one
+// resolver; where a real path cannot be resolved, file identity (stat follows a link); last, the plain resolved paths. A path that names no file matches
+// nothing, so an import never runs the check. Shape of scripts/front-door-links.mjs (28e), not a lexical compare, which a folder link made false.
+// dev:ino of what a path names, or null where the volume gives none (a zero inode is no identity)
+function fileIdentity(p) {
+  try {
+    const s = fs.statSync(p, { bigint: true });
+    return s.ino === 0n ? null : `${s.dev}:${s.ino}`;
+  } catch {
+    return null;
+  }
+}
+function isMainModule(url) {
+  if (!process.argv[1]) return false;
+  const self = fileURLToPath(url);
+  try {
+    return fs.realpathSync.native(self) === fs.realpathSync.native(process.argv[1]);
+  } catch {
+    const a = fileIdentity(self);
+    const b = fileIdentity(process.argv[1]);
+    return a !== null && b !== null ? a === b : path.resolve(self) === path.resolve(process.argv[1]);
+  }
+}
+
+if (isMainModule(import.meta.url)) {
   main().catch(() => {
     process.stdout.write('FAIL skill-evaluator pin: the check could not run. Run it again; if it repeats, report it at the issue tracker of the repository this script lives in.\n');
     process.exitCode = 1;

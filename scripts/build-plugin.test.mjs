@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildDist, checkDist, filesMatch } from './build-plugin.mjs';
 
@@ -227,4 +228,15 @@ test('the listing icon sits at the plugin root in source and dist with equal byt
     const manifest = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
     assert.equal(manifest.icon, './icon.png', `the manifest in ${root} does not name the icon with the icon key`);
   }
+});
+
+// ---------------------------------------------------------------- 30a bounce 1: the build's --check runs through a folder link (the same entry-guard class as the pin checker)
+// Read-only leg: --check never writes plugin/. Through a link the old lexical guard answered "not the entry" and exited 0 with no line.
+test('30a bounce 1: build-plugin.mjs --check run through a folder link prints its sync line (it runs; it does not stay silent)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-link-'));
+  const link = path.join(dir, 'scripts-link');
+  t.after(() => { try { fs.rmdirSync(link); } catch { try { fs.unlinkSync(link); } catch { /* not made */ } } fs.rmSync(dir, { recursive: true, force: true }); });
+  try { fs.symlinkSync(path.dirname(fileURLToPath(import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir'); } catch (e) { t.skip(`this volume or account cannot make a folder link: ${e.code}`); return; }
+  const r = spawnSync(process.execPath, [path.join(link, 'build-plugin.mjs'), '--check'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
+  assert.match(r.stdout + r.stderr, /plugin\/ dist (in sync with source|OUT OF SYNC)/, `the build did not run through the link (exit ${r.status}): ${r.stdout}${r.stderr}`);
 });

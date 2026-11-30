@@ -461,3 +461,15 @@ test('30a (ii): skill-evaluator-pin.mjs copied ALONE into an empty tree FAILs by
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------- 30a bounce 1 (macOS CI red on ed996dd): the entry guard runs the checker through a folder link
+// Node realpaths the entry module, so import.meta.url names the REAL folder; argv[1] keeps the spelling the caller typed (a link's). A lexical compare of the two
+// is false through a link, the checker never runs, and it exits 0 without a line. The witness runs the checker through a folder link and asserts it prints.
+test('30a bounce 1: skill-evaluator-pin.mjs run through a folder link (junction, or a directory symlink) runs and prints its line', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pin-link-'));
+  const link = path.join(dir, 'scripts-link');
+  t.after(() => { try { fs.rmdirSync(link); } catch { try { fs.unlinkSync(link); } catch { /* not made */ } } fs.rmSync(dir, { recursive: true, force: true }); });
+  try { fs.symlinkSync(HERE, link, process.platform === 'win32' ? 'junction' : 'dir'); } catch (e) { t.skip(`this volume or account cannot make a folder link: ${e.code}`); return; }
+  const r = spawnSync(process.execPath, [path.join(link, 'skill-evaluator-pin.mjs')], { cwd: dir, encoding: 'utf8', timeout: 20000, env: childEnv(t) });
+  assert.match(r.stdout, /^FAIL skill-evaluator pin: /m, `the checker did not run through the link (exit ${r.status}): ${r.stdout}${r.stderr}`);
+});
