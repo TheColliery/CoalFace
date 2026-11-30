@@ -165,18 +165,18 @@ export function writeFileAtomic(target, content, modeFrom = target) {
     if (e.code === 'EEXIST') throw new RepoWriteRefused(target, `a leftover temp file blocks the write (${temp})`, TEMP_FIX);
     throw new RepoWriteRefused(target, `its temp file could not be made (${e.code})`, TEMP_FIX);
   }
-  let renamed = false;
   try {
     try {
       if (mode !== undefined) { try { fs.fchmodSync(fd, mode); } catch { /* a volume with no POSIX bits keeps its own */ } }
       fs.writeFileSync(fd, content);
     } finally { fs.closeSync(fd); }
-    try { fs.renameSync(temp, target); renamed = true; } catch (e) {
+    // The rename is the last statement of this try, so every path into the catch below is a path where the temp was NOT renamed: no flag is needed.
+    try { fs.renameSync(temp, target); } catch (e) {
       throw new RepoWriteRefused(target, `it could not be replaced (${e.code}); an older copy is kept`, 'close whatever holds that file open, or make it a regular file');
     }
   } catch (e) {
     // 30a (iv): remove the temp this call made; if that fails too, the refusal NAMES the leftover, so it is never silent.
-    const leftover = renamed ? null : removeOwnTemp(temp);
+    const leftover = removeOwnTemp(temp);
     const refusal = e instanceof RepoWriteRefused ? e : new RepoWriteRefused(target, `it could not be written (${e.code || e.message})`, TEMP_FIX);
     if (leftover === null) throw refusal;
     throw new RepoWriteRefused(target, `${refusal.why}; a temp file of ours was left at ${temp} (${leftover}) and could not be removed`, refusal.fix);
