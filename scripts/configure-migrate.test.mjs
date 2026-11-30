@@ -31,12 +31,17 @@ const PRELOAD_SRC = [
   'let newHomeWritten = false;',
   'let renamed = false;',
   'let lstatDenied = false;',
+  'let bakDenied = false;',
   'let done = false;',
   'const origRename = fs.renameSync;',
   'const origLstat = fs.lstatSync;',
   'const origOpen = fs.openSync;',
   'fs.lstatSync = function patchedLstat(p) {',
   "  if (legacy && mode === 'lstat-denied' && lstatDenied && String(p) === legacy) {",
+  "    const e = new Error('EACCES: permission denied, lstat'); e.code = 'EACCES'; throw e;",
+  '  }',
+  "  if (legacy && mode === 'bak-lstat-denied' && !bakDenied && String(p) === legacy + '.bak' && String(new Error().stack).split('\\n')[2].indexOf('configure.mjs') >= 0) {",
+  '    bakDenied = true;',
   "    const e = new Error('EACCES: permission denied, lstat'); e.code = 'EACCES'; throw e;",
   '  }',
   '  const r = origLstat.apply(this, arguments);',
@@ -303,4 +308,18 @@ test('a writable legacy config is moved to its backup, and the migration line do
   const r = runConfigure(s, legacy, null);
   assert.equal(r.status, 0, show(r));
   assert.equal(r.stdout.includes('read-only'), false, `the migration line says read-only for a writable config: ${show(r)}`);
+});
+
+// ---------------------------------------------------------------- 30a class (iv): an earlier backup that cannot be lstat-ed is never read as "no earlier backup"
+// The lstat at configure.mjs's hadBak probe fails with EACCES (the preload denies the first lstat of the backup only). The run replaces the earlier
+// backup in the rename, so it must SAY it could not check, and name the code, never print "(no earlier backup)".
+test('30a (iv): a backup whose lstat fails with EACCES is reported as "could not check for an earlier backup", never "no earlier backup"', (t) => {
+  const s = sandbox(t);
+  const legacy = path.join(s.proj, '.coalface.json');
+  const bak = legacy + '.bak';
+  fs.writeFileSync(legacy, LEGACY_BODY);
+  fs.writeFileSync(bak, 'EARLIER BACKUP\n');
+  const r = runConfigure(s, legacy, 'bak-lstat-denied');
+  assert.equal(r.stdout.includes('no earlier backup'), false, `a failed probe is read as an absent backup: ${show(r)}`);
+  assert.ok(r.stdout.includes('could not check for an earlier backup') && r.stdout.includes('EACCES'), `the run does not say it could not check, or name the code: ${show(r)}`);
 });

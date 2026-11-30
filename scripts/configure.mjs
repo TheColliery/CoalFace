@@ -195,7 +195,7 @@ async function main() {
   if (!isGlobal) {
     for (const p of new Set([writePath, readPath])) {
       let st = null;
-      try { st = p === null ? null : fs.lstatSync(p); } catch {}
+      try { st = p === null ? null : fs.lstatSync(p); } catch { /* 30a R-002: st stays null; the read or write below reports the cause itself */ }
       if (st && st.isDirectory()) {
         console.error(`FAIL ${p}: it is a folder, not a config file -- remove or rename that folder and re-run; nothing was written`);
         process.exitCode = 1;
@@ -334,8 +334,10 @@ async function main() {
       try { legacyReadOnly = (fs.lstatSync(readPath).mode & 0o222) === 0; } catch { legacyReadOnly = false; }
       // 29md F2: hadBak is read one step before the rename below, which replaces whatever sits at .bak by then. A .bak made in that gap is replaced and this
       // line still says "no earlier backup": a stated limit, reported here, not closed (the form's replace is the sanctioned act).
+      // 30a (iv): only a missing backup is "no earlier backup". Any other lstat code is kept and named, never read as absent.
       let hadBak = false;
-      try { fs.lstatSync(bak); hadBak = true; } catch {}
+      let bakProbeCode = null;
+      try { fs.lstatSync(bak); hadBak = true; } catch (e) { if (e.code !== 'ENOENT') bakProbeCode = e.code || e.message; }
       try {
         fs.renameSync(readPath, bak);
       } catch (e) {
@@ -354,9 +356,10 @@ async function main() {
         return;
       }
       let backupText = null;
-      try { backupText = readConfigBounded(bak); } catch {}
+      let backupReadCode = null; // 30a R-002: the code the read failed with is kept and named, never dropped
+      try { backupText = readConfigBounded(bak); } catch (e) { backupReadCode = e.code || e.message; }
       if (backupText === null) {
-        console.error(`Error: the backup ${bak} could not be read back, so it could not be checked against the migrated config ${writePath}. The moved bytes are in ${bak}.`);
+        console.error(`Error: the backup ${bak} could not be read back${backupReadCode ? ` (${backupReadCode})` : ''}, so it could not be checked against the migrated config ${writePath}. The moved bytes are in ${bak}.`);
         process.exitCode = 1;
         return;
       }
@@ -364,7 +367,8 @@ async function main() {
         console.error(`Warning: the backup ${bak} holds a change the new config ${writePath} does not have (written after the move). Merge it by hand; the backup is yours to keep or delete.`);
         process.exitCode = 1;
       } else {
-        console.log(`Migrated the project config to ${writePath}; the old file is kept as ${bak}${hadBak ? ' (replaced an earlier backup)' : ' (no earlier backup)'}${legacyReadOnly ? ', read-only as it was' : ''}.`);
+        const bakNote = bakProbeCode !== null ? ` (could not check for an earlier backup: ${bakProbeCode})` : hadBak ? ' (replaced an earlier backup)' : ' (no earlier backup)';
+        console.log(`Migrated the project config to ${writePath}; the old file is kept as ${bak}${bakNote}${legacyReadOnly ? ', read-only as it was' : ''}.`);
         if (tracked) console.log(`${readPath} is tracked by git: commit its removal (git add -A -- ${readPath}). ${bak} is untracked and yours to keep or delete.`);
       }
     }

@@ -97,6 +97,8 @@ export class RepoWriteRefused extends Error {
     super(`${target}: ${why} -- ${fix} and re-run`);
     this.name = 'RepoWriteRefused';
     this.target = target;
+    this.why = why; // 30a (iv): kept so a caller can add a fact (a leftover temp) to the same refusal
+    this.fix = fix;
   }
 }
 
@@ -173,9 +175,15 @@ export function writeFileAtomic(target, content, modeFrom = target) {
       throw new RepoWriteRefused(target, `it could not be replaced (${e.code}); an older copy is kept`, 'close whatever holds that file open, or make it a regular file');
     }
   } catch (e) {
-    if (e instanceof RepoWriteRefused) throw e;
-    throw new RepoWriteRefused(target, `it could not be written (${e.code || e.message})`, TEMP_FIX);
-  } finally {
-    if (!renamed) { try { fs.unlinkSync(temp); } catch {} }
+    // 30a (iv): remove the temp this call made; if that fails too, the refusal NAMES the leftover, so it is never silent.
+    const leftover = renamed ? null : removeOwnTemp(temp);
+    const refusal = e instanceof RepoWriteRefused ? e : new RepoWriteRefused(target, `it could not be written (${e.code || e.message})`, TEMP_FIX);
+    if (leftover === null) throw refusal;
+    throw new RepoWriteRefused(target, `${refusal.why}; a temp file of ours was left at ${temp} (${leftover}) and could not be removed`, refusal.fix);
   }
+}
+
+// Removes the temp this write created. Returns null when it is gone (removed, or never there), else the code the removal failed with.
+function removeOwnTemp(temp) {
+  try { fs.unlinkSync(temp); return null; } catch (e) { return e.code === 'ENOENT' ? null : (e.code || e.message); }
 }
