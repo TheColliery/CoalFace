@@ -35,6 +35,8 @@ const TESTS = [
   'scripts/lib/claude-ai-trim.test.mjs',
   'scripts/lib/config-keys.test.mjs',
   'scripts/lib/pointer-check.test.mjs',
+  // 30a class (i): the git deadline classifier (a deadline is a FAIL with its own cause, never a missing repository or tag).
+  'scripts/lib/git-deadline.test.mjs',
   'scripts/lib/git-test-env.test.mjs',
   // CWK2-042: the parent-folder walk configure.mjs makes its folders with (a non-shipped scripts/lib module).
   'scripts/lib/repo-fs.test.mjs',

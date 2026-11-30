@@ -709,3 +709,14 @@ test('checkPointers: the tag form is not checked in a historyOnly surface, nor w
   assert.deepEqual(fails(checkPointers(base({ surfaces: [{ label: 'CHANGELOG.md', text, historyOnly: true }], tagFileExists: never }))), []);
   assert.deepEqual(fails(checkPointers(base({ surfaces: [{ label: 'CHANGELOG.md', text }] }))), []);
 });
+
+// ---------------------------------------------------------------- 30a class (i): a deadline is a FAIL with its own cause
+// A spawnSync that hits its timeout reports code ETIMEDOUT and signal SIGTERM with status null. Today's branch says "failed to spawn",
+// which misnames a deadline; the message must name the deadline and the bound it hit.
+test('30a (i): classifyCheckIgnoreResult names a DEADLINE, never "failed to spawn", when git check-ignore hits its timeout', () => {
+  const timeout = Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const v = classifyCheckIgnoreResult({ error: timeout, status: null, signal: 'SIGTERM', stdout: '', stderr: '' });
+  assert.equal(v.ok, false);
+  assert.match(v.message, /did not answer within 30000 ms/);
+  assert.doesNotMatch(v.message, /failed to spawn/);
+});

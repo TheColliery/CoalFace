@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { gitTestEnv } from './lib/git-env.mjs';
+import { testChildEnv } from './lib/test-child-env.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -577,3 +578,25 @@ for (const [label, mutate] of [
     assert.match(r.stdout, /FAIL hooks\.json does not wire the conductor in exec form/);
   });
 }
+
+// ---------------------------------------------------------------- 30a class (ii): the gate ALONE in an empty tree names its failures
+// node/runtime.md section 1: a gate's own top-level imports link before its first try/catch exists, so an absent lib is a link-time crash with no
+// FAIL line and no summary. Copied ALONE into an empty tree, the gate must exit non-zero, print at least one FAIL line and its summary, and
+// print no module-link error and no stack frame.
+test('30a (ii): verify.mjs copied ALONE into an empty tree exits non-zero with FAIL lines and the summary, never a link error', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'coalface-verify-alone-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'scripts'), { recursive: true });
+    fs.copyFileSync(path.join(repo, 'scripts', 'verify.mjs'), path.join(tmp, 'scripts', 'verify.mjs'));
+    const r = spawnSync(process.execPath, [path.join(tmp, 'scripts', 'verify.mjs')], {
+      encoding: 'utf8', timeout: 120000, killSignal: 'SIGKILL', windowsHide: true, env: testChildEnv(),
+    });
+    assert.notEqual(r.status, 0, 'a gate with missing libs must exit non-zero');
+    assert.match(r.stdout, /^ {2}FAIL /m, 'at least one enumerated FAIL line on stdout');
+    assert.match(r.stdout, /^VERIFY: FAIL \(\d+\)$/m, 'the summary line');
+    assert.doesNotMatch(r.stdout + r.stderr, /ERR_MODULE_NOT_FOUND/, 'no link-time module error');
+    assert.doesNotMatch(r.stdout + r.stderr, /\n\s+at .+\(.+:\d+:\d+\)/, 'no stack frame');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
