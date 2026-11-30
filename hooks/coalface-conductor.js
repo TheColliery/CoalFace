@@ -435,6 +435,22 @@ function floorOf(cfg) {
 const OLD_STAMP = () => path.join(os.homedir(), '.claude', '.coalface-update-check');
 const NEW_STAMP = () => path.join(os.homedir(), '.claude', 'coal', 'coalface', 'update-check');
 
+// 30a (v): the stamp is written through a per-pid temp in the SAME folder, opened 'wx', then renamed over the stamp. A link planted at the
+// stamp path is replaced as an entry, never written through; a failure removes the temp and leaves the old stamp (no in-place fallback).
+// Everything stays inside updateDue's catch (Phoenix #4: silent, exit 0).
+function writeStampAtomic(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  let renamed = false;
+  try {
+    const fd = fs.openSync(temp, 'wx');
+    try { fs.writeFileSync(fd, text); } finally { fs.closeSync(fd); }
+    fs.renameSync(temp, file);
+    renamed = true;
+  } finally {
+    if (!renamed) { try { fs.rmSync(temp, { force: true }); } catch {} }
+  }
+}
+
 function updateDue(cfg) {
   try {
     if (lc(cfg.updateMode || 'ask') === 'off') return false;
@@ -447,7 +463,7 @@ function updateDue(cfg) {
     if (last && now - last < days * 86400000) return false; // inside the window: not due
     try {
       fs.mkdirSync(path.dirname(NEW_STAMP()), { recursive: true });
-      fs.writeFileSync(NEW_STAMP(), String(now)); // schedule: stamp the check now, new home only
+      writeStampAtomic(NEW_STAMP(), String(now)); // schedule: stamp the check now, new home only (30a v: temp, then rename)
       fs.rmSync(OLD_STAMP(), { force: true }); // write-new-drop-old
     } catch {}
     return true; // due — first run (last === 0) or the window has elapsed

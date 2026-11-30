@@ -1904,3 +1904,34 @@ test('case 67: a project config over 1 MiB is read as the defaults, silently (th
     assert.match(r.stdout, />= 4 units/, 'the oversize config contributes nothing: the default floor 4 stands, not the 5 it names');
   } finally { clean(home, cwd); }
 });
+
+// ---------------------------------------------------------------- 30a class (v): the update stamp is written through a temp and renamed, never in place
+// (a) A symlink planted at the live stamp path must not carry the write to its victim: the victim keeps its bytes and the stamp becomes a regular file.
+test('30a (v): a symlink planted at the update stamp leaves its victim untouched, and the stamp is a regular file afterwards', (t) => {
+  const s = sandbox();
+  t.after(() => clean(s.home));
+  const victim = path.join(s.home, 'victim.txt');
+  fs.writeFileSync(victim, 'VICTIM\n');
+  const stamp = stampPath(s.home);
+  fs.mkdirSync(path.dirname(stamp), { recursive: true });
+  try { fs.symlinkSync(victim, stamp); } catch (e) { t.skip(`symlink capability not available here (${e.code})`); return; }
+  run(s.cwd, s.home);
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'VICTIM\n', 'the stamp write reached the planted link\'s target');
+  assert.equal(fs.lstatSync(stamp).isSymbolicLink(), false, 'the stamp path is still a link');
+  assert.ok(fs.lstatSync(stamp).isFile(), 'the stamp is not a regular file afterwards');
+});
+
+// (b) An in-place rewrite keeps the stamp's file identity; a temp renamed over it gets a new one. A stale stamp (0, so the check is due) is replaced,
+// and its identity must change. Observed by inode, not by a preload: a --require preload stops the due branch from running at all (measured 2026-11-30).
+test('30a (v): the update stamp is replaced by a rename, never rewritten in place (its file identity changes)', (t) => {
+  const s = sandbox();
+  t.after(() => clean(s.home));
+  const stamp = stampPath(s.home);
+  fs.mkdirSync(path.dirname(stamp), { recursive: true });
+  fs.writeFileSync(stamp, '0');
+  const before = fs.statSync(stamp).ino;
+  run(s.cwd, s.home);
+  assert.ok(fs.lstatSync(stamp).isFile(), 'the stamp is not a regular file afterwards');
+  assert.notStrictEqual(Number(fs.readFileSync(stamp, 'utf8').trim()), 0, 'the stamp was not stamped by the due check');
+  assert.notStrictEqual(fs.statSync(stamp).ino, before, 'the stamp kept its file identity: it was written in place, not renamed over');
+});
