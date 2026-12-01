@@ -4,6 +4,16 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.15.20] - 2026-12-01
+
+Git fatal errors fail the pointer check, and house IDs leave the text
+
+### Fixed
+- **A git fatal error is never read as "not a git repository".** Since v0.15.19 every git exit 128 was the named skip, so a repository with a bad config line or a truncated index passed the pointer check unrun. Only git's own "not a git repository" text is the skip now; any other 128 is a FAIL that quotes git's first stderr line. This makes the v0.15.19 entry's statement true: the named skip stays only for a missing git and a real non-repository status. This gate is maintainers' `verify`, not shipped code. — test: scripts/lib/git-deadline.test.mjs, scripts/verify.test.mjs
+
+### Changed
+- **Internal tracking labels are gone from comments and reference text.** Round, ticket and card labels of this house were removed from the hooks, skill scripts and skill references, and from their `plugin/` copies. No behaviour changed. A new check keeps them out. — test: scripts/skill-houseid.test.mjs
+
 ## [0.15.19] - 2026-12-01
 
 Git timeouts fail by name, and the update stamp is never written in place
