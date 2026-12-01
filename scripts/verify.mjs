@@ -238,14 +238,15 @@ try {
     // stderr SWALLOWED, not inherited: without this, `fatal: not a git repository` prints
     // above the gate's own line and reads as a crash rather than a degrade.
     // 30a (i): the deadline is named, never read as "not a git repository": a timeout is a FAIL with its own cause.
-    trackedList = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: gitEnv(), timeout: GIT_CHILD_TIMEOUT_MS }).trim().split('\n').filter(Boolean);
+    // 31a (T-t418-5): stderr is CAPTURED, not ignored, so a fatal error (a bad config line, a truncated index) reaches the FAIL line.
+    trackedList = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv(), timeout: GIT_CHILD_TIMEOUT_MS }).trim().split('\n').filter(Boolean);
   } catch (e) {
     // Keyed on e.code per node/runtime.md §7 (error.code is stable, error.message is not); the verdict lives in git-deadline.mjs.
     const verdict = classifyGitFailure(e);
     if (verdict.kind === 'missing-git') gitWhy = 'git is not installed here';
     else if (verdict.kind === 'not-a-repository') gitWhy = 'this directory is not a git repository';
     else if (verdict.kind === 'deadline') gitFail = `git ls-files did not answer within ${GIT_CHILD_TIMEOUT_MS} ms (a deadline or a signal, not a missing repository)`;
-    else gitFail = `git ls-files exited ${verdict.status === null ? 'without a status' : verdict.status}, which is not a repository status: the tracked files cannot be listed`;
+    else gitFail = `git ls-files exited ${verdict.status === null ? 'without a status' : verdict.status}${verdict.stderr ? ` -- ${verdict.stderr}` : ''}; that is not a repository status, so the tracked files cannot be listed`;
     trackedList = null;
   }
   if (gitFail) {

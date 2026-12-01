@@ -1,6 +1,7 @@
 // 30a class (i): the deadline a git child is given, and the verdict a failed git child gets. A deadline (a spawn error with code ETIMEDOUT, or
 // a child that died to a signal) is a FAIL with its own named cause. The named skip stays for exactly two causes: git is not installed (ENOENT)
-// and a real non-repository status (git exits 128). Pure, so the gate and its unit test read the same classifier.
+// and git's own "not a git repository" text on a 128 exit (any other 128 is a fatal error about the repository, and a FAIL). Pure, so the gate
+// and its unit test read the same classifier.
 
 // The bound every git child in the pointer gate is given. Named, so the number is one place to read and one place to change.
 export const GIT_CHILD_TIMEOUT_MS = 30000;
@@ -15,11 +16,23 @@ export class GitDeadlineError extends Error {
   }
 }
 
+// git's own wording for "not a repository". gitEnv() and gitTestEnv() set LC_ALL=C, so the text is English on every box that reaches this check.
+const NOT_A_REPOSITORY_TEXT = /not a git repository/;
+
+// The first non-blank stderr line of a failed git child, or '' when none came back (a child spawned with stderr ignored has none).
+function firstStderrLine(e) {
+  if (!e || e.stderr == null) return '';
+  const line = String(e.stderr).split(/\r?\n/).find((l) => l.trim() !== '');
+  return line ? line.trim() : '';
+}
+
 // Classifies the error (or the spawnSync result) of one git child. The order matters: a deadline is tested before the status, because a
-// killed child has status null and must never read as "failed to spawn" or as a status at all.
+// killed child has status null and must never read as "failed to spawn" or as a status at all. A 128 is a fatal error, and only git's own
+// "not a git repository" text makes it the named non-repository skip; every other 128 is a failure that carries git's first stderr line.
 export function classifyGitFailure(e) {
   if (e && e.code === 'ENOENT') return { kind: 'missing-git' };
   if (e && (e.code === 'ETIMEDOUT' || e.signal)) return { kind: 'deadline', signal: e.signal || null };
-  if (e && e.status === 128) return { kind: 'not-a-repository' };
-  return { kind: 'failed', status: e && typeof e.status === 'number' ? e.status : null };
+  const stderr = firstStderrLine(e);
+  if (e && e.status === 128 && NOT_A_REPOSITORY_TEXT.test(stderr)) return { kind: 'not-a-repository' };
+  return { kind: 'failed', status: e && typeof e.status === 'number' ? e.status : null, stderr };
 }

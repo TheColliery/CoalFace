@@ -306,6 +306,23 @@ test('verify.mjs pointer-drift block NAMED SKIPs (never FAILs) when the tree has
   }
 });
 
+test('31a (T-t418-5): a repository whose git index is truncated FAILs the pointer-drift block, never a NAMED SKIP as "not a git repository"', () => {
+  const tmp = mkTmpRepoCopy();
+  try {
+    gitInit(tmp);
+    // A truncated index makes `git ls-files` exit 128 with "index file smaller than expected": a fatal error, not a missing repository.
+    fs.truncateSync(path.join(tmp, '.git', 'index'), 8);
+    const r = runVerify(tmp);
+    assert.equal(r.status, 1, `a repository git cannot read must FAIL the gate, got exit ${r.status}:\n${r.stdout}${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /this directory is not a git repository/,
+      'a fatal git error must never be named "not a git repository"');
+    assert.match(r.stdout, /FAIL pointer drift NOT CHECKED: git ls-files exited 128 -- fatal: .git\/index: index file smaller than expected/,
+      `the FAIL line must quote git's own first stderr line, got:\n${r.stdout}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // r5 -- reproduces the REAL 2026-09-23 00:17:49 +07 hazard safely, in a sandbox this test
 // owns end to end (this repo's own incident -- NOT the umbrella's separate 2026-09-10
 // `core.bare` incident cited above, a different mechanism entirely). `S` plays the role of

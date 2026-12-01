@@ -16,8 +16,23 @@ test('30a (i): a missing git binary (ENOENT) keeps the named skip kind, not a de
   assert.equal(classifyGitFailure({ code: 'ENOENT' }).kind, 'missing-git');
 });
 
-test('30a (i): git exiting 128 (a real non-repository status) keeps the named skip kind', () => {
-  assert.equal(classifyGitFailure({ status: 128 }).kind, 'not-a-repository');
+// T-t418-5 (31a cd2): git exits 128 for every fatal error, not only for "not a repository". The name "not a repository" is kept only for
+// git's own "not a git repository" text, read under LC_ALL=C. The earlier witness here took any 128 as that name; that premise was wrong.
+test('31a (T-t418-5): git exiting 128 with its own "not a git repository" text keeps the named skip kind', () => {
+  const e = { status: 128, stderr: Buffer.from('fatal: not a git repository (or any of the parent directories): .git\n') };
+  assert.equal(classifyGitFailure(e).kind, 'not-a-repository');
+});
+
+test('31a (T-t418-5): git exiting 128 for a bad config line is a failure that carries git\'s first stderr line, never a non-repository', () => {
+  const e = { status: 128, stderr: 'fatal: bad config line 9 in file .git/config\nsecond line\n' };
+  const v = classifyGitFailure(e);
+  assert.equal(v.kind, 'failed');
+  assert.equal(v.status, 128);
+  assert.equal(v.stderr, 'fatal: bad config line 9 in file .git/config');
+});
+
+test('31a (T-t418-5): git exiting 128 with no stderr text at all is a failure, because a status alone proves no repository', () => {
+  assert.equal(classifyGitFailure({ status: 128 }).kind, 'failed');
 });
 
 test('30a (i): another non-zero status is a plain failure, never read as a non-repository', () => {
