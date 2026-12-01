@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// CoalFace admission (29ch): the thresholds for the machine reading come from the config itself, never from the agent's
+// CoalFace admission: the thresholds for the machine reading come from the config itself, never from the agent's
 // command line. The agent runs THIS script; it reads the two keys, keeps an in-range integer, and runs machine-reading.mjs
 // with them as an argv array (no shell, a timeout). A value from a cloned repo's config never becomes shell text.
 //   node "<skill dir>/scripts/admission.mjs" [--running <n>] [--json]
@@ -40,12 +40,12 @@ function parseJsonc(text) {
   } catch { return null; }
 }
 
-// ino 0 on either side means the volume reports no file identity: the compare is skipped, as the old name check was. (29ny: the same helper as the hook's.)
+// ino 0 on either side means the volume reports no file identity: the compare is skipped, as the old name check was. (The same helper as the hook's.)
 function sameFileId(a, b) {
   return a.ino === 0n || b.ino === 0n || (a.dev === b.dev && a.ino === b.ino);
 }
 
-// 29ny (CF-ID-1): the pin of a PROJECT candidate and the identity it takes, the same logic as hooks/coalface-conductor.js's pinProjectFile. The lstat is taken BEFORE the realpath, so a name replaced after the realpath is refused by the reader's compare. Returns null when refused (fail closed).
+// The pin of a PROJECT candidate and the identity it takes, the same logic as hooks/coalface-conductor.js's pinProjectFile. The lstat is taken BEFORE the realpath, so a name replaced after the realpath is refused by the reader's compare. Returns null when refused (fail closed).
 export function pinProjectFile(lvl, file) {
   try {
     if (typeof lvl !== 'string' || typeof file !== 'string' || !lvl || !file) return null;
@@ -58,10 +58,10 @@ export function pinProjectFile(lvl, file) {
 }
 
 // One descriptor: the file type and the size are judged on it, then the same descriptor is read. Unreadable = null.
-// 29ny (CF-ID-1): a PINNED read compares its lstat and its opened handle with the identity the pin took; a link at the name is unreadable (the pin never admits one).
+// A PINNED read compares its lstat and its opened handle with the identity the pin took; a link at the name is unreadable (the pin never admits one).
 // Without a pin (the global config) the name's own identity is judged and a link is followed, as before. A file swapped in after the pin is unreadable (null), the
 // same path a failed read takes. The lstat and the open of the name stay in this one function.
-// 29nr: a folder in the chain swapped for a link after the pin is followed by the open; the compare refuses it when the link leads to a different file.
+// A folder in the chain swapped for a link after the pin is followed by the open; the compare refuses it when the link leads to a different file.
 function readConfig(file, pin) {
   try {
     const named = fs.lstatSync(file, { bigint: true });
@@ -152,7 +152,7 @@ export function thresholdsFrom({ globalCfg = null, projectCfg = null } = {}) {
 export function readThresholds({ cwd = process.cwd(), home = os.homedir() } = {}) {
   const globalCfg = readConfig(path.join(home, '.claude', '.coalface.json'));
   const hit = findProjectFile({ cwd, home });
-  const projectPin = hit.file && fs.existsSync(hit.file) ? pinProjectFile(hit.dir, hit.file) : null; // 29ny: the identity is taken by the pin
+  const projectPin = hit.file && fs.existsSync(hit.file) ? pinProjectFile(hit.dir, hit.file) : null; // the identity is taken by the pin
   const projectCfg = projectPin ? readConfig(hit.file, projectPin) : null;
   return { ...thresholdsFrom({ globalCfg, projectCfg }), file: hit.file };
 }

@@ -58,7 +58,7 @@ function hashKey(s) {
   return h.toString(36);
 }
 
-// 29eo: the marker folder shrinks. After the hook creates a NEW marker it sweeps this hook's own markers older than 7 days. A conversation still live after 7 days loses
+// The marker folder shrinks. After the hook creates a NEW marker it sweeps this hook's own markers older than 7 days. A conversation still live after 7 days loses
 // its marker and gets the directive once more: the accepted cost of a bounded folder. Each guard is one line of the filter; the test file holds one test per guard.
 const MARKER_NAME = /^ag-conductor-[0-9a-z]+\.marker$/; // the alphabet hashKey writes
 const STALE_MARKER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -136,16 +136,16 @@ function main() {
     // A PRE-EXISTING folder keeps its own mode and owner (mkdirSync applies 0o700 only on create): trust it only when this
     // user owns it and no other user can write it. Skipped where there is no POSIX owner (Windows).
     if (typeof process.getuid === 'function' && (st.uid !== process.getuid() || (st.mode & 0o022) !== 0)) return;
-    // CWK-122: mode: 0o600 (adopted from CoalMine's coalmine-conductor.js, same marker
+    // mode: 0o600 (adopted from CoalMine's coalmine-conductor.js, same marker
     // shape) restricts the marker to owner-read/write on a POSIX volume -- a no-op on
     // Windows/NTFS, where every file reports the same broad mode regardless of what is
     // requested. The markerDir itself already carries mode: 0o700 (line above); this
     // closes the matching gap on the FILE inside it.
     fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
   } catch { return; } // EEXIST (already ran) OR any write failure -> fail-closed, no emit
-  sweepStaleMarkers(markerDir); // 29eo: reached only on the call that created a new marker (every other path returned above)
+  sweepStaleMarkers(markerDir); // reached only on the call that created a new marker (every other path returned above)
 
-  const { cfg, notices } = loadCfg('agents', true); // this adapter only ever runs under Antigravity; probeStrays=true (UMB-133)
+  const { cfg, notices } = loadCfg('agents', true); // this adapter only ever runs under Antigravity; probeStrays=true
   let msg = directiveFor(cfg);
   // AL-2: applied right after directiveFor, per the shared core's own contract — AG
   // carries no self-update nudge (not ported here), so directiveFor's result IS the
@@ -153,7 +153,7 @@ function main() {
   // as the CC nudge in coalface-conductor.js's main().
   const lock = languageLock(cfg);
   if (lock) msg += (msg ? ' ' : '[CoalFace] ') + lock;
-  // UMB-133: LEGACY / IGNORED notices ride the SAME ONE ephemeralMessage (the once-per-
+  // LEGACY / IGNORED notices ride the SAME ONE ephemeralMessage (the once-per-
   // session marker above already latched, so a notice repeats at most once per session).
   msg = appendNotices(msg, notices);
   if (!msg) return; // coalfaceMode off AND no language lock AND no notice -> silent (the marker still spares per-call config reads)

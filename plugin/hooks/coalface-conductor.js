@@ -18,7 +18,7 @@ function lc(s) { return String(s == null ? '' : s).toLowerCase(); }
 // __proto__/constructor/prototype via the JSON.parse reviver so an untrusted PROJECT
 // config can't pollute the merged config's prototype through the Object.assign in
 // readCfg (OWASP prototype pollution; series-consistent with CoalBoard/CoalHearth).
-// UMB-174 (b): the return shape widened from a bare cfg to { cfg, reason } so a CALLER
+// The return shape widened from a bare cfg to { cfg, reason } so a CALLER
 // can tell "parsed to {}" apart from "failed to parse" -- the reviver above is untouched
 // (never weakened for this). `reason` is 'malformed JSON' when JSON.parse threw, or null
 // on any other outcome, INCLUDING valid JSON that is not a plain object (`[1,2]`/`"x"`/
@@ -48,7 +48,7 @@ function changedError() {
   return e;
 }
 
-// 29ny (CF-ID-1): the pin of a PROJECT candidate, and the identity it takes. Returns the name's bigint lstat when the candidate is admitted, else null (fail closed).
+// The pin of a PROJECT candidate, and the identity it takes. Returns the name's bigint lstat when the candidate is admitted, else null (fail closed).
 // The lstat is taken BEFORE the realpath: a name replaced after this realpath resolves to the new file, but the identity already taken is the admitted file's, and the
 // reader's compare refuses the new one. A link at the name is refused here, as the realpath equality always refused it (its lstat is the link itself).
 // The expectation stays the hand-joined literal (the allowlist form); only the candidate is canonicalised. Any throw is a refusal.
@@ -64,11 +64,11 @@ function pinProjectFile(lvl, file) {
 }
 
 // One descriptor: the file type and the size are judged on it, then the same descriptor is read.
-// 29ny (CF-ID-1): a PINNED read (the project config) compares both its lstat and its opened handle with the identity the pin took, never with an identity taken
+// A PINNED read (the project config) compares both its lstat and its opened handle with the identity the pin took, never with an identity taken
 // here. A link at the name is refused (the pin never admits one). Without a pin (the global config, the user's own folder) the name's own identity is judged and a link
 // is followed, as before. A file swapped in after the pin is refused with ECHANGED, which readConfigFile already treats as an unreadable config: the hook stays silent
 // (Phoenix #4, #13). The lstat and the open of the name stay in this one function.
-// 29nr: a folder in the config's chain swapped for a link AFTER the pin is followed by the open, and the compare with the pin's identity refuses it when the link leads to
+// A folder in the config's chain swapped for a link AFTER the pin is followed by the open, and the compare with the pin's identity refuses it when the link leads to
 // a different file (a hard link to the same file it cannot see). Node's file API has no open relative to a folder handle on Windows or macOS. See SECURITY.md, Planted Links.
 function readBoundedConfig(file, pin) {
   const named = fs.lstatSync(file, { bigint: true });
@@ -107,7 +107,7 @@ function readBoundedConfig(file, pin) {
   }
 }
 
-// UMB-174 (b): read + parse ONE candidate config file, returning { cfg, reason }. The
+// Read + parse ONE candidate config file, returning { cfg, reason }. The
 // read and the parse are two separate failure sites -- readBoundedConfig opens the file,
 // judges its type and size on the descriptor (a DIRECTORY or a non-file, an oversize file),
 // and only then reads it, so a DIRECTORY or a permission failure is caught here, before
@@ -136,7 +136,7 @@ function readConfigFile(file, pin) {
 // macOS's os.tmpdir() (and any symlinked HOME) is a symlink: process.cwd() returns the
 // realpath (/private/var/...) while os.homedir() returns the raw HOME env (/var/...), so
 // a lexical `dir === home` NEVER matches and the walk escapes above home (CoalHearth
-// beta.3 realpath-both-sides lesson). Resolve BOTH sides before comparing, through `.native` (CWK-125):
+// beta.3 realpath-both-sides lesson). Resolve BOTH sides before comparing, through `.native`:
 // plain realpathSync does NOT expand a Windows 8.3 short name, so a cwd and a USERPROFILE spelling one
 // directory two ways never compared equal and the walk escaped ABOVE home onto a foreign config
 // (node/runtime.md section 4 -- an identity compare, so both sides through one resolver; the allowlist
@@ -150,9 +150,9 @@ function physical(p) {
 // found wins) -- .gemini has no current consumer in this room, probed only for
 // flock-consistency (every room checks the same three, so a project's choice of agent dir
 // never depends on which room's config is being read).
-// Exported (CWK-079) so scripts/lib/pointer-check.mjs's caller DERIVES the pointer gate's
+// Exported so scripts/lib/pointer-check.mjs's caller DERIVES the pointer gate's
 // agent-home roots from this array rather than hand-copying it -- the exact CoalTipple
-// failure mode CWK-079's own dispatch names for a DIFFERENT hand-kept list (ourRoots).
+// failure mode the original dispatch names for a DIFFERENT hand-kept list (ourRoots).
 const AGENT_DIR_ORDER = ['claude', 'agents', 'gemini'];
 
 // The agent-dir list for one walk: the EXECUTING agent's own dir first (own-dir may be
@@ -167,11 +167,10 @@ function agentDirsFor(ownAgentDir) {
 }
 
 // The flock's ONE canonical project-config path, shown verbatim in every migration /
-// ignored-file notice below (UMB-133: every room names the same path).
+// ignored-file notice below (every room names the same path).
 const CANONICAL_PATH = '.claude/coal/coalface.json';
 
-// Ordered per-level candidate list for one directory, first existing file wins (UMB-133,
-// the flock's unified legacy list). Three tiers, each in agent-dir order:
+// Ordered per-level candidate list for one directory, first existing file wins (the flock's unified legacy list). Three tiers, each in agent-dir order:
 //   1. CANONICAL  <dir>/.<agent>/coal/coalface.json
 //   2. LEGACY (nested)  <dir>/.<agent>/.coalface.json   -- the pre-2026-08-08 shape written
 //      inside an agent dir; built over the SAME agent-dir list as tier 1 (head ruling),
@@ -252,15 +251,15 @@ function findProjectHit(ownAgentDir) {
   return walkProject(ownAgentDir, false);
 }
 
-// 14a unit 1 (E2-4 class, hooks-safety.md section 6 row 10 as amended 2026-10-04, node/runtime.md section 4). The project config ARRIVES WITH A CLONED REPO, so a link
+// Hooks-safety.md section 6 row 10 and node/runtime.md section 4 bind this read. The project config ARRIVES WITH A CLONED REPO, so a link
 // planted at the candidate file, or at a folder above it under its level (a junction on Windows, a symlink on POSIX), would make this hook read a file OUTSIDE the project.
 // A candidate is accepted only when its realpath is EXACTLY the literal location the walk built: the level's realpath joined with the candidate's relative path. Only the
 // candidate is canonicalised; the expectation is the hand-joined literal (the allowlist form, never "both sides through one resolver", which would let a link move the
 // expectation with it). Both sides go through realpathSync.native (an 8.3 alias spells one folder two ways under plain realpath). Any throw is a refusal, never a lexical
 // fallback (fail closed). A link to ANOTHER folder inside the project is refused too: the pin is the literal folder, not "inside the project". A differently cased
 // spelling of an existing folder on a case-insensitive volume never matches the literal either, which is the safe direction (the config is not read, nothing is written).
-// Residue, named: 29ny (CF-ID-1) closed the swap of the NAME after the pin, since the read compares the identity the pin took. What stays is a folder in the chain
-// swapped in the same window (29nr; SECURITY.md, Planted Links), which the compare refuses unless the link leads to a hard link of the same file.
+// Residue, named: the swap of the NAME after the pin is closed, since the read compares the identity the pin took. What stays is a folder in the chain
+// swapped in the same window (SECURITY.md, Planted Links), which the compare refuses unless the link leads to a hard link of the same file.
 function containedProjectFile(lvl, file) {
   return pinProjectFile(lvl, file) !== null;
 }
@@ -293,7 +292,7 @@ function containedWriteTarget(lvl, target) {
 // The fourth UNREADABLE reason (the flock's other three: malformed JSON / a directory / unreadable). A refused project candidate contributes {} exactly like an absent file,
 // so the clamp then holds the global; the SELECTION is unchanged (a refused candidate still wins the walk, as an unreadable one does).
 const OUTSIDE_REASON = 'it resolves outside its folder';
-// 17c (a): a component of the path that is a regular FILE (an lstat or realpath under it reads ENOTDIR on POSIX) is refused by the pin too, and "outside its folder (a link ...)"
+// A component of the path that is a regular FILE (an lstat or realpath under it reads ENOTDIR on POSIX) is refused by the pin too, and "outside its folder (a link ...)"
 // named the wrong cause for it. One place computes the reason, refusalReason below, for the read-side report and for scripts/configure.mjs's FAIL line alike.
 const NOT_FOLDER_REASON = 'a component of the path is not a folder';
 
@@ -329,7 +328,7 @@ const SAFER_ENUM = {
   updateMode: ['off', 'remind', 'ask', 'auto'],
 };
 // A user who never wrote a global config is not thereby unprotected -- the
-// schema's factory default IS their implicit stance (R2). Must match modeOf()'s
+// schema's factory default IS their implicit stance. Must match modeOf()'s
 // and updateDue()'s own hardcoded fallbacks below.
 const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 
@@ -341,17 +340,17 @@ const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 // update-check stamp, and CoalBoard's shipped precedent in the same campaign made the
 // identical narrower call. The doc itself is inconsistent here (INSPECT, namespace
 // campaign #69+#39) -- reported to main, not resolved unilaterally in this room.
-// The merged config PLUS the notices a report-capable caller emits (UMB-133): one
+// The merged config PLUS the notices a report-capable caller emits: one
 // `LEGACY:` line when the winning project file is a legacy shape (this names the
 // canonical path to migrate to; it deliberately does NOT claim the file was READ -- a
 // directory or a malformed file at a legacy path is a hit that parses to nothing, and
 // "still read" would then be false, INSPECT F3), one `IGNORED:` line per NON-candidate
-// `.coalface.json` the walk passed over, one `UNREADABLE:` line (UMB-174 (b)) per
+// `.coalface.json` the walk passed over, one `UNREADABLE:` line per
 // candidate that EXISTS but could not be read as a config (malformed JSON / a directory
 // / unreadable) -- the SELECTION is unchanged (an unreadable candidate still wins the
 // walk and still contributes {}, exactly as before this change); only the silence goes.
 // `probeStrays` false = the read-only shape (readCfg): no probe, no notices, byte-
-// identical to the pre-UMB-133 read cost -- the UNREADABLE check below costs nothing
+// identical to the pre-check read cost -- the UNREADABLE check below costs nothing
 // extra either (it reads the SAME caught error's own `.code`, no new stat).
 function loadCfg(ownAgentDir, probeStrays) {
   let globalCfg = {};
@@ -362,13 +361,13 @@ function loadCfg(ownAgentDir, probeStrays) {
     if (fs.existsSync(f)) {
       const r = readConfigFile(f);
       globalCfg = r.cfg;
-      if (probeStrays && r.reason) notices.push(`UNREADABLE: ${f} exists but is not a readable config (${r.reason}); it was skipped — canonical = ${f}`); // CWK-135 (a): the GLOBAL tier names its OWN path (no project location to move to)
+      if (probeStrays && r.reason) notices.push(`UNREADABLE: ${f} exists but is not a readable config (${r.reason}); it was skipped — canonical = ${f}`); // The GLOBAL tier names its OWN path (no project location to move to)
     }
   } catch {}
   const hit = walkProject(ownAgentDir, probeStrays); // never throws (its own try/catch)
   try {
     if (hit.file && fs.existsSync(hit.file)) {
-      const pin = pinProjectFile(hit.dir, hit.file); // 29ny: the identity is taken by the pin, and the read compares with it
+      const pin = pinProjectFile(hit.dir, hit.file); // The identity is taken by the pin, and the read compares with it
       const r = pin ? readConfigFile(hit.file, pin) : { cfg: {}, reason: refusalReason(hit.file) };
       projectCfg = r.cfg;
       if (probeStrays && r.reason) notices.push(`UNREADABLE: ${hit.file} exists but is not a readable config (${r.reason}); it was skipped — canonical = ${CANONICAL_PATH}`);
@@ -381,7 +380,7 @@ function loadCfg(ownAgentDir, probeStrays) {
     if (projectCfg[key] === undefined) continue; // no project override attempted -> nothing to clamp
     // Global's explicit choice is the floor; absent OR UNRECOGNIZED (a malformed
     // value is not an explicit choice either) -> the factory default is the floor
-    // (R2) -- a silent/garbled global is not an open door (case 25/27/29).
+    // A silent/garbled global is not an open door (case 25/27/29).
     const globalSet = globalCfg[key] !== undefined && order.indexOf(String(globalCfg[key]).toLowerCase()) !== -1;
     const floor = globalSet ? globalCfg[key] : SAFER_ENUM_DEFAULT[key];
     const gi = order.indexOf(String(floor).toLowerCase()); // always valid: SAFER_ENUM_DEFAULT members are schema-valid
@@ -435,7 +434,7 @@ function floorOf(cfg) {
 const OLD_STAMP = () => path.join(os.homedir(), '.claude', '.coalface-update-check');
 const NEW_STAMP = () => path.join(os.homedir(), '.claude', 'coal', 'coalface', 'update-check');
 
-// 30a (v): the stamp is written through a per-pid temp in the SAME folder, opened 'wx', then renamed over the stamp. A link planted at the
+// The stamp is written through a per-pid temp in the SAME folder, opened 'wx', then renamed over the stamp. A link planted at the
 // stamp path is replaced as an entry, never written through; a failure removes the temp and leaves the old stamp (no in-place fallback).
 // Everything stays inside updateDue's catch (Phoenix #4: silent, exit 0).
 function writeStampAtomic(file, text) {
@@ -463,7 +462,7 @@ function updateDue(cfg) {
     if (last && now - last < days * 86400000) return false; // inside the window: not due
     try {
       fs.mkdirSync(path.dirname(NEW_STAMP()), { recursive: true });
-      writeStampAtomic(NEW_STAMP(), String(now)); // schedule: stamp the check now, new home only (30a v: temp, then rename)
+      writeStampAtomic(NEW_STAMP(), String(now)); // schedule: stamp the check now, new home only (temp, then rename)
       fs.rmSync(OLD_STAMP(), { force: true }); // write-new-drop-old
     } catch {}
     return true; // due — first run (last === 0) or the window has elapsed
@@ -499,7 +498,7 @@ function directiveFor(cfg) {
 // coalfaceMode:off, but the self-update nudge in main() still fires (updateMode is its
 // own off-switch, orthogonal) — a lock living only inside directiveFor would silently
 // skip that nudge-only message.
-// NO `[CoalFace]` PREFIX HERE (F2, INSPECT bounce r29) — the prefix belongs at the CALL
+// NO `[CoalFace]` PREFIX HERE — the prefix belongs at the CALL
 // SITE, exactly like the self-update nudge below (`(msg ? ' ' : '[CoalFace] ') + '...'`).
 // A prefix embedded in the return value doubles it whenever the message is already
 // non-empty (directive+lock, or nudge+lock) — 3 of 5 reachable states, measured by
@@ -520,7 +519,7 @@ function main() {
   if (event !== 'SessionStart') return;
 
   // probeStrays=true: this SessionStart line is the one place a NON-candidate config is
-  // named (UMB-133 hole 1) -- on the already-sanctioned channel, never a new one.
+  // named -- on the already-sanctioned channel, never a new one.
   const { cfg, notices } = loadCfg('claude', true); // this hook only ever runs under Claude Code
   let msg = directiveFor(cfg);
   // mode 'off' -> no directive; self-update is ORTHOGONAL (its own off-switch is
@@ -540,7 +539,7 @@ function main() {
   // the call site (F2), same idiom as the update nudge two lines above.
   const lock = languageLock(cfg);
   if (lock) msg += (msg ? ' ' : '[CoalFace] ') + lock;
-  // UMB-133: LEGACY / IGNORED notice lines ride LAST, on their own lines (see appendNotices).
+  // LEGACY / IGNORED notice lines ride LAST, on their own lines (see appendNotices).
   msg = appendNotices(msg, notices);
   if (msg) process.stdout.write(msg); // sanctioned SessionStart context-injection channel
 }
@@ -549,7 +548,7 @@ function main() {
 // the directive text + the language-lock clause stay ONE implementation, never forked
 // per platform. Exporting does NOT change the spawned-hook behavior (main still runs
 // when this file is the entrypoint, below) — the hermetic tests keep spawning the real
-// file (hooks-safety §7). `findProjectHit` exported (r31 UNIT 3, CWK-023) so
+// file (hooks-safety §7). `findProjectHit` exported so
 // scripts/configure.mjs's WRITE path resolves through the SAME candidate-search-and-
 // stop-at-home walk this hook's own READ path already uses -- the identical bridge
 // pointer-check.mjs already crosses for AGENT_DIR_ORDER, not a second copy of the walk.
