@@ -145,7 +145,7 @@ function physical(p) {
   try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
 }
 
-// Namespace campaign #69+#39 (owner-designated shape 2026-08-08): per-project config now
+// The shape the owner designated on 2026-08-08: per-project config now
 // lives under an agent dir, never bare at the project root. Fixed fallback order (first
 // found wins) -- .gemini has no current consumer in this room, probed only for
 // flock-consistency (every room checks the same three, so a project's choice of agent dir
@@ -423,7 +423,7 @@ function floorOf(cfg) {
 // the HOOK only SCHEDULES (a throttled, crash-safe stamp — written BEFORE the directive
 // prints, so a crash never re-nags; no network ever, Phoenix #7); the AGENT verifies the
 // latest tag online (the /coalface:update procedure) and offers the update.
-// Namespace campaign #39 (machine-global half): the stamp's new home is
+// The machine-global half of that change: the stamp's new home is
 // ~/.claude/coal/coalface/update-check. Read-new-fallback-old (a pre-migration stamp's
 // throttle window still holds -- no re-nag on the first post-migration run) /
 // write-new-drop-old (every write lands only at the new path; an old-shape file found on

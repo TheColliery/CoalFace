@@ -30,11 +30,15 @@ const HOUSE_ID_RULES = [
   ['finding code', /\bCF-[A-Z]+-\d+\b/],
   ['round tag', /\br\d{1,3}[a-z]?\b/],
   ['run id', /\b\d{2}[a-z]{1,2}\b/],
-  ['board number', /\bboard #\d+/i],
+  // A board or campaign number ("Board #89", "campaign #39") is the house's own numbering, whichever word it sits beside.
+  ['board number', /\b(board|campaign) #\d+/i],
   ['owner sheet', /\bowner sheet\b/],
   ['CodeRabbit ticket', /\bt\d{3}\b/],
   ['sheet code', /\b[A-Z]{2,3}-\d+\b/],
   ['review code', /\b[FMNHL]\d\b/, CODE_SCOPE],
+  // A chief round ("c224") and a room ticket ("R-002"). Each is a shape the house's own queues use; both were probed on the tree before they were added.
+  ['chief round', /\bc\d{3}\b/],
+  ['room ticket', /\bR-\d{3}\b/],
 ];
 
 // A real non-ID token the rules above would hit, each with its one-line reason. Matched by the whole token, so an allowed token never hides a second
@@ -85,7 +89,8 @@ test('31a controls: each house-ID rule matches its own label shape and nothing o
     ['umbrella row', 'UMB-133'], ['zone card', 'CW-108'], ['finding code', 'CF-ID-1'], ['round tag', 'r29'], ['round tag', 'r5'],
     ['run id', '29ny'], ['run id', '14a'], ['board number', 'board #89'], ['board number', 'Board #89'], ['owner sheet', 'owner sheet'],
     ['CodeRabbit ticket', 't418'], ['sheet code', 'AL-2'], ['sheet code', 'AR-45'], ['sheet code', 'AW-23'], ['sheet code', 'TG-029'],
-    ['sheet code', 'ARK-047'],
+    ['sheet code', 'ARK-047'], ['board number', 'campaign #39'], ['board number', 'campaign #69'], ['chief round', 'c224'],
+    ['room ticket', 'R-002'],
   ];
   for (const [kind, token] of must) {
     const hits = houseIdHits(`plain words ${token} plain words`, 'hooks/x.js');
@@ -97,6 +102,7 @@ test('31a controls: each house-ID rule matches its own label shape and nothing o
     'a date 2026-12-01 and a range 3-5 rounds and an id x12-345',
     'see https://example.com/v0.15.19/release.md and the four-digit token t4180',
     'encode as UTF-8, hash with SHA-256, cite CWE-117 and the ISO-8601 date',
+    'a value c999y, a code R-1234, a run of R-00, and the word campaign with no number',
   ];
   for (const line of ordinary) {
     const hits = houseIdHits(line, 'hooks/x.js');
