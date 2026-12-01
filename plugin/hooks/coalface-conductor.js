@@ -122,7 +122,7 @@ function readConfigFile(file, pin) {
   } catch (e) {
     if (e && e.code === 'EISDIR') return { cfg: {}, reason: 'a directory' };
     if (e && e.code === 'ECONFIGTOOLARGE') return { cfg: {}, reason: null };
-    // r5 bounce 1 / M1 -- Windows reports an ACL-denied read as EPERM, not EACCES (libuv;
+    // Windows reports an ACL-denied read as EPERM, not EACCES (libuv;
     // chmod cannot deny a read on NTFS, which is why the capability probe below falls
     // back to an icacls-based one). Both are the same user-facing fact -- unreadable.
     if (e && (e.code === 'EACCES' || e.code === 'EPERM')) return { cfg: {}, reason: 'unreadable' };
@@ -152,7 +152,7 @@ function physical(p) {
 // never depends on which room's config is being read).
 // Exported so scripts/lib/pointer-check.mjs's caller DERIVES the pointer gate's
 // agent-home roots from this array rather than hand-copying it -- the exact CoalTipple
-// failure mode the original dispatch names for a DIFFERENT hand-kept list (ourRoots).
+// failure mode, which also applies to a DIFFERENT hand-kept list: ourRoots.
 const AGENT_DIR_ORDER = ['claude', 'agents', 'gemini'];
 
 // The agent-dir list for one walk: the EXECUTING agent's own dir first (own-dir may be
@@ -160,8 +160,7 @@ const AGENT_DIR_ORDER = ['claude', 'agents', 'gemini'];
 // otherwise probe -- so it is prepended, not looked up in the fixed list), then the fixed
 // fallback order (own dir deduped out so it is never checked twice). The dedup has no
 // OBSERVABLE behavior (checking one path twice changes nothing) -- it is correct by
-// TRACE, not by test; no case in hooks.test.mjs proves it, none can (INSPECT, namespace
-// campaign #69+#39).
+// TRACE, not by test; no case in hooks.test.mjs proves it, none can.
 function agentDirsFor(ownAgentDir) {
   return ownAgentDir ? [ownAgentDir, ...AGENT_DIR_ORDER.filter((d) => d !== ownAgentDir)] : AGENT_DIR_ORDER;
 }
@@ -251,7 +250,7 @@ function findProjectHit(ownAgentDir) {
   return walkProject(ownAgentDir, false);
 }
 
-// Hooks-safety.md section 6 row 10 and node/runtime.md section 4 bind this read. The project config ARRIVES WITH A CLONED REPO, so a link
+// hooks-safety.md section 6 row 10, as amended 2026-10-04, and node/runtime.md section 4 bind this read. The project config ARRIVES WITH A CLONED REPO, so a link
 // planted at the candidate file, or at a folder above it under its level (a junction on Windows, a symlink on POSIX), would make this hook read a file OUTSIDE the project.
 // A candidate is accepted only when its realpath is EXACTLY the literal location the walk built: the level's realpath joined with the candidate's relative path. Only the
 // candidate is canonicalised; the expectation is the hand-joined literal (the allowlist form, never "both sides through one resolver", which would let a link move the
@@ -338,19 +337,18 @@ const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 // settled fact: the design doc's opening paragraph implies every skill's global home moves
 // to ~/.claude/coal/<skill>/, but this room's own checklist item 3 names only the
 // update-check stamp, and CoalBoard's shipped precedent in the same campaign made the
-// identical narrower call. The doc itself is inconsistent here (INSPECT, namespace
-// campaign #69+#39) -- reported to main, not resolved unilaterally in this room.
+// identical narrower call. The doc itself is inconsistent here, and it was left open rather than resolved in this room.
 // The merged config PLUS the notices a report-capable caller emits: one
 // `LEGACY:` line when the winning project file is a legacy shape (this names the
 // canonical path to migrate to; it deliberately does NOT claim the file was READ -- a
 // directory or a malformed file at a legacy path is a hit that parses to nothing, and
-// "still read" would then be false, INSPECT F3), one `IGNORED:` line per NON-candidate
+// "still read" would then be false), one `IGNORED:` line per NON-candidate
 // `.coalface.json` the walk passed over, one `UNREADABLE:` line per
 // candidate that EXISTS but could not be read as a config (malformed JSON / a directory
 // / unreadable) -- the SELECTION is unchanged (an unreadable candidate still wins the
 // walk and still contributes {}, exactly as before this change); only the silence goes.
 // `probeStrays` false = the read-only shape (readCfg): no probe, no notices, byte-
-// identical to the pre-check read cost -- the UNREADABLE check below costs nothing
+// identical to the read cost from before the stray-file probe existed -- the UNREADABLE check below costs nothing
 // extra either (it reads the SAME caught error's own `.code`, no new stat).
 function loadCfg(ownAgentDir, probeStrays) {
   let globalCfg = {};
@@ -402,7 +400,7 @@ function readCfg(ownAgentDir) {
 // Append notices to the FINAL message, one per line. The `[CoalFace]` prefix is supplied
 // at the call site exactly like the update nudge and the language lock: only when the
 // message would otherwise be empty, so a notice-only message still carries exactly ONE
-// prefix and a notice never doubles one (F2). Newline-separated so each notice is its
+// prefix and a notice never doubles one. Newline-separated so each notice is its
 // own greppable line and the flock's exemplar `IGNORED: ...` shape stays verbatim.
 function appendNotices(msg, notices) {
   let m = msg;
@@ -484,7 +482,7 @@ function directiveFor(cfg) {
   return '';
 }
 
-// AL-2: a clause for a LOCKED (non-auto) language value — '' on auto/absent/unrecognized
+// A clause for a LOCKED (non-auto) language value — '' on auto/absent/unrecognized
 // (Phoenix #13 zero-noise: the factory default IS the behaviour, so a directive saying
 // "follow the conversation" is pure noise; an unrecognized value clamps to auto exactly
 // like modeOf/floorOf above, never a raw pass-through). Values hardcoded here rather than
@@ -502,7 +500,7 @@ function directiveFor(cfg) {
 // SITE, exactly like the self-update nudge below (`(msg ? ' ' : '[CoalFace] ') + '...'`).
 // A prefix embedded in the return value doubles it whenever the message is already
 // non-empty (directive+lock, or nudge+lock) — 3 of 5 reachable states, measured by
-// INSPECT. Both call sites (main() below, hooks/ag-conductor.js) supply the prefix the
+// Both call sites (main() below, hooks/ag-conductor.js) supply the prefix the
 // same way the nudge does.
 const LANGUAGE_VALUES = ['auto', 'th', 'en', 'ja', 'zh', 'es'];
 function languageLock(cfg) {
@@ -534,9 +532,9 @@ function main() {
         : '[self-update due] Offer the /coalface:update check: web-check the latest CoalFace tag vs the installed plugin.json version; if newer, OFFER `claude plugin update coalface@coalface`; if current, say "up to date"; if git/network is unavailable, say so and suggest updating manually later (never assume). Consent-gated; the hook only scheduled it.';
     msg += (msg ? ' ' : '[CoalFace] ') + nudge;
   }
-  // AL-2: applied to the FINAL message (after the update nudge), never to directiveFor's
+  // Applied to the FINAL message (after the update nudge), never to directiveFor's
   // own text alone — see languageLock's own comment for the hole this closes. Prefix at
-  // the call site (F2), same idiom as the update nudge two lines above.
+  // the call site, same idiom as the update nudge two lines above.
   const lock = languageLock(cfg);
   if (lock) msg += (msg ? ' ' : '[CoalFace] ') + lock;
   // LEGACY / IGNORED notice lines ride LAST, on their own lines (see appendNotices).

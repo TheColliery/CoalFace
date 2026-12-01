@@ -235,8 +235,7 @@ try {
   let gitWhy = '';
   let gitFail = '';
   try {
-    // stderr SWALLOWED, not inherited: without this, `fatal: not a git repository` prints
-    // above the gate's own line and reads as a crash rather than a degrade.
+    // stderr is not inherited: captured, so a fatal error reaches the FAIL line, and a plain non-repository prints nothing above the gate's line.
     // 30a (i): the deadline is named, never read as "not a git repository": a timeout is a FAIL with its own cause.
     // 31a (T-t418-5): stderr is CAPTURED, not ignored, so a fatal error (a bad config line, a truncated index) reaches the FAIL line.
     trackedList = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv(), timeout: GIT_CHILD_TIMEOUT_MS }).trim().split('\n').filter(Boolean);

@@ -16,7 +16,7 @@ export class GitDeadlineError extends Error {
   }
 }
 
-// git's own wording for "not a repository". gitEnv() and gitTestEnv() set LC_ALL=C, so the text is English on every box that reaches this check.
+// git's own wording for "not a repository". gitEnv() sets LC_ALL=C and LANGUAGE=C, so the text is English on every production path; gitTestEnv() does not, so a fixture that depends on the text sets them itself.
 const NOT_A_REPOSITORY_TEXT = /not a git repository/;
 
 // The first non-blank stderr line of a failed git child, or '' when none came back (a child spawned with stderr ignored has none).

@@ -147,9 +147,9 @@ function main() {
 
   const { cfg, notices } = loadCfg('agents', true); // this adapter only ever runs under Antigravity; probeStrays=true
   let msg = directiveFor(cfg);
-  // AL-2: applied right after directiveFor, per the shared core's own contract — AG
+  // Applied right after directiveFor, per the shared core's own contract — AG
   // carries no self-update nudge (not ported here), so directiveFor's result IS the
-  // final message this adapter ever builds. Prefix at the call site (F2), same idiom
+  // final message this adapter ever builds. Prefix at the call site, same idiom
   // as the CC nudge in coalface-conductor.js's main().
   const lock = languageLock(cfg);
   if (lock) msg += (msg ? ' ' : '[CoalFace] ') + lock;
