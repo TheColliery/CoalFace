@@ -452,9 +452,11 @@ test('30a (ii): skill-evaluator-pin.mjs copied ALONE into an empty tree FAILs by
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'coalface-pin-alone-'));
   try {
     fs.copyFileSync(MODULE, path.join(tmp, 'skill-evaluator-pin.mjs'));
-    const r = spawnSync(process.execPath, [path.join(tmp, 'skill-evaluator-pin.mjs')], { encoding: 'utf8', timeout: 20000, env: childEnv(t) });
+    // 31a (T-t417-5): cwd is the empty tree. Without it the checker reads the room's own .github/workflows/skill-checks.yml and goes to the network.
+    const r = spawnSync(process.execPath, [path.join(tmp, 'skill-evaluator-pin.mjs')], { cwd: tmp, encoding: 'utf8', timeout: 20000, env: childEnv(t) });
     assert.notEqual(r.status, 0);
-    assert.match(r.stdout, /^FAIL skill-evaluator pin: /m);
+    // 31a (T-t417-5): the refusal this witness names is the empty tree's own: no workflow file to read. Asserting only the FAIL prefix let a network failure pass it.
+    assert.match(r.stdout, /^FAIL skill-evaluator pin: cannot read \.github\/workflows\/skill-checks\.yml$/m);
     assert.doesNotMatch(r.stdout + r.stderr, /ERR_MODULE_NOT_FOUND/);
     assert.doesNotMatch(r.stdout + r.stderr, /\n\s+at .+\(.+:\d+:\d+\)/);
   } finally {
