@@ -57,7 +57,7 @@ The receipt copies the shape of `references/receipt.md`. Values below are the ex
 
 ```text
 [CoalFace] RECEIPT
-Task        : rename fmt to formatTime in six call sites
+Task        : rename fmt to formatTime in six files
 Spots       : 6 found -> 6 units (merged 0 overlaps, 0 tiny)
 Workers     : 6 spawned · 6 ok · 0 reworked once · 0 quarantined
 ```
