@@ -13,7 +13,7 @@
   "scripts/lib/claude-ai-trim.test.mjs": 9,
   "scripts/lib/config-keys.test.mjs": 28,
   "scripts/lib/pointer-check.test.mjs": 61,
-  "scripts/lib/git-deadline.test.mjs": 8,
+  "scripts/lib/git-deadline.test.mjs": 11,
   "scripts/lib/git-test-env.test.mjs": 12,
   "scripts/lib/repo-fs.test.mjs": 26,
   "scripts/lib/git-env-census.test.mjs": 244,

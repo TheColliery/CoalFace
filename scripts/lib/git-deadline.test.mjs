@@ -45,3 +45,20 @@ test('30a (i): the deadline error names the bound it hit and carries a stable co
   assert.equal(e.code, 'GIT_DEADLINE');
   assert.match(e.message, /git ls-files did not answer within 30000 ms/);
 });
+
+// 35a (T-t424-1): the "not a git repository" match is anchored at git's own `fatal: ` prefix. A repository's path or a line of config that contains the phrase is
+// another fatal error, a FAIL that quotes git's first line; git's worktree form (`fatal: not a git repository: <path>`) keeps the named skip.
+test('35a (T-t424-1): a fatal error whose text quotes the phrase inside a path is a failure, never the named skip (bad config)', () => {
+  const v = classifyGitFailure({ status: 128, stderr: 'fatal: bad config line 1 in file /tmp/not a git repository/config\n' });
+  assert.equal(v.kind, 'failed');
+  assert.equal(v.stderr, 'fatal: bad config line 1 in file /tmp/not a git repository/config');
+});
+
+test('35a (T-t424-1): dubious ownership that quotes the phrase in its path is a failure, never the named skip', () => {
+  const v = classifyGitFailure({ status: 128, stderr: "fatal: detected dubious ownership in repository at '/srv/not a git repository'\n" });
+  assert.equal(v.kind, 'failed');
+});
+
+test('35a (T-t424-1): git\'s worktree form of the non-repository status keeps the named skip', () => {
+  assert.equal(classifyGitFailure({ status: 128, stderr: 'fatal: not a git repository: /x/.git/worktrees/y\n' }).kind, 'not-a-repository');
+});

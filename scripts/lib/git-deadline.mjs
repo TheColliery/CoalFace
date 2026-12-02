@@ -16,8 +16,9 @@ export class GitDeadlineError extends Error {
   }
 }
 
-// git's own wording for "not a repository". gitEnv() sets LC_ALL=C and LANGUAGE=C, so the text is English on every production path; gitTestEnv() does not, so a fixture that depends on the text sets them itself.
-const NOT_A_REPOSITORY_TEXT = /not a git repository/;
+// git's own wording for "not a repository", anchored at git's `fatal: ` prefix: a repository path or a config line that quotes the phrase is another fatal error.
+// gitEnv() sets LC_ALL=C and LANGUAGE=C, so the text is English on every production path; gitTestEnv() does not, so a fixture that depends on the text sets them itself.
+const NOT_A_REPOSITORY_TEXT = /^fatal: not a git repository\b/;
 
 // The first non-blank stderr line of a failed git child, or '' when none came back (a child spawned with stderr ignored has none).
 function firstStderrLine(e) {
