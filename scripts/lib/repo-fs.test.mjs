@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { mkdirRepoParents, escapesRoot, RepoWriteRefused } from './repo-fs.mjs';
 
 // CWK2-042: mkdirRepoParents judges the chain from the write root BEFORE anything is made. A junction on Windows, a symlink on POSIX; the type argument is ignored off Windows.
@@ -321,4 +322,19 @@ test('30a (iv): writeFileAtomic names the temp it could not remove (rename EPERM
   assert.ok(thrown.message.includes(temp), `the refusal does not name the leftover temp: ${thrown.message}`);
   assert.match(thrown.message, /EBUSY/);
   assert.equal(fs.readFileSync(target, 'utf8'), 'old\n');
+});
+
+// 35a (class 2, the bounded reader): a FIFO handed to readConfigBoundedBuffer must be refused as ENOTFILE, never waited on. The reader runs in a child with
+// its own clock and a SIGKILL, so a blocking open reads as a signal and the case goes red. Probed, never decided by platform.
+test('35a: readConfigBoundedBuffer refuses a FIFO as ENOTFILE without blocking (a child with a deadline)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cf-repofs-fifo-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fifo = path.join(dir, 'coalface.json');
+  const mk = spawnSync('mkfifo', [fifo], { timeout: 10000 });
+  if (mk.status !== 0 || !fs.lstatSync(fifo, { throwIfNoEntry: false })?.isFIFO()) { t.skip('this machine cannot make a real FIFO here (no mkfifo, or one that leaves no pipe)'); return; }
+  const url = new URL('./repo-fs.mjs', import.meta.url).href;
+  const code = 'import(' + JSON.stringify(url) + ').then((m) => { try { m.readConfigBoundedBuffer(process.argv[1]); console.log("READ"); } catch (e) { console.log(e.code); } })';
+  const r = spawnSync(process.execPath, ['-e', code, fifo], { encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' });
+  assert.equal(r.signal, null, 'the reader was killed: a blocking open on the FIFO hung it');
+  assert.equal(r.stdout.trim(), 'ENOTFILE');
 });

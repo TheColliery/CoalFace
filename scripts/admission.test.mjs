@@ -207,3 +207,21 @@ for (const [label, build] of LAYOUTS) {
     assert.equal(JSON.parse(eng.stdout).file, hookFile, 'the two walks pick different config files');
   });
 }
+
+// 35a (class 2, the admission engine): a FIFO at the project config must not hang the engine the agent runs. The engine runs in a child with its own clock
+// and a SIGKILL; a hang reads as a signal and the case goes red. Probed, never decided by platform: where a real pipe cannot be made the case skips visibly.
+test('35a: a FIFO at the project config does not hang the admission engine: the defaults stand', (t) => {
+  const s = sandbox(t);
+  const fifo = path.join(s.proj, '.claude', 'coal', 'coalface.json');
+  fs.mkdirSync(path.dirname(fifo), { recursive: true });
+  const mk = spawnSync('mkfifo', [fifo], { timeout: 10000 });
+  if (mk.status !== 0 || !fs.lstatSync(fifo, { throwIfNoEntry: false })?.isFIFO()) { t.skip('this machine cannot make a real FIFO here (no mkfifo, or one that leaves no pipe)'); return; }
+  const r = spawnSync(process.execPath, [engine, '--json'], {
+    cwd: s.proj, env: envFor(s.home), encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL', windowsHide: true,
+  });
+  assert.equal(r.signal, null, 'the engine was killed: a blocking open on the FIFO hung it');
+  let j = null;
+  try { j = JSON.parse(r.stdout); } catch { /* no reading */ }
+  assert.ok(j, `no reading on stdout (exit ${r.status}): ${r.stderr}`);
+  assert.deepEqual(j.thresholds, DEFAULT, 'the FIFO was read as a config: the thresholds moved');
+});

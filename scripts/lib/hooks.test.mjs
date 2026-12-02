@@ -1935,3 +1935,17 @@ test('30a (v): the update stamp is replaced by a rename, never rewritten in plac
   assert.notStrictEqual(Number(fs.readFileSync(stamp, 'utf8').trim()), 0, 'the stamp was not stamped by the due check');
   assert.notStrictEqual(fs.statSync(stamp).ino, before, 'the stamp kept its file identity: it was written in place, not renamed over');
 });
+
+// 35a (class 2, the conductor): a FIFO at the project config must not hang the SessionStart hook. A blocking open waits for a writer that never comes, so the
+// hook is killed by the spawn's own clock and the case goes red. The FIFO is probed, never decided by platform: where the machine cannot make a real pipe, the
+// case skips visibly.
+test('35a: a FIFO at the project config does not hang the SessionStart hook (exit 0, silent, no signal)', (t) => {
+  const s = sandbox();
+  t.after(() => clean(s.home));
+  muteUpdate(s.home);
+  const fifo = path.join(s.cwd, '.claude', 'coal', 'coalface.json');
+  fs.mkdirSync(path.dirname(fifo), { recursive: true });
+  const mk = spawnSync('mkfifo', [fifo], { timeout: 10000 });
+  if (mk.status !== 0 || !fs.lstatSync(fifo, { throwIfNoEntry: false })?.isFIFO()) { t.skip('this machine cannot make a real FIFO here (no mkfifo, or one that leaves no pipe)'); return; }
+  assertGraceful(run(s.cwd, s.home));
+});
