@@ -433,18 +433,21 @@ const OLD_STAMP = () => path.join(os.homedir(), '.claude', '.coalface-update-che
 const NEW_STAMP = () => path.join(os.homedir(), '.claude', 'coal', 'coalface', 'update-check');
 
 // The stamp is written through a per-pid temp in the SAME folder, opened 'wx', then renamed over the stamp. A link planted at the
-// stamp path is replaced as an entry, never written through; a failure removes the temp and leaves the old stamp (no in-place fallback).
+// stamp path is replaced as an entry, never written through; a failure removes the temp this write created and leaves the old stamp (no in-place
+// fallback). A temp name that already stands is left alone: the open failed before this write made it, so the removal is not ours to make.
 // Everything stays inside updateDue's catch (Phoenix #4: silent, exit 0).
 function writeStampAtomic(file, text) {
   const temp = `${file}.${process.pid}.tmp`;
+  let made = false;
   let renamed = false;
   try {
     const fd = fs.openSync(temp, 'wx');
+    made = true;
     try { fs.writeFileSync(fd, text); } finally { fs.closeSync(fd); }
     fs.renameSync(temp, file);
     renamed = true;
   } finally {
-    if (!renamed) { try { fs.rmSync(temp, { force: true }); } catch {} }
+    if (made && !renamed) { try { fs.rmSync(temp, { force: true }); } catch {} }
   }
 }
 

@@ -1949,3 +1949,30 @@ test('35a: a FIFO at the project config does not hang the SessionStart hook (exi
   if (mk.status !== 0 || !fs.lstatSync(fifo, { throwIfNoEntry: false })?.isFIFO()) { t.skip('this machine cannot make a real FIFO here (no mkfifo, or one that leaves no pipe)'); return; }
   assertGraceful(run(s.cwd, s.home));
 });
+
+// 35a (class 3, the stamp writer): the writer names a temp by pid and may find that name already standing (a dead run's leftover, or a file someone planted).
+// It must remove only a temp it CREATED. The pid is pinned to 424242 by a preload, so the planted name is the one the hook will build; a hook that removes a temp
+// it did not create fails the first leg. The second leg makes the rename fail (a folder sits at the stamp), so the writer's own temp must be removed and
+// none may remain.
+test('35a (class 3): the stamp writer never removes a temp it did not create, and removes its own on a failed rename', (t) => {
+  const s = sandbox();
+  t.after(() => clean(s.home));
+  writeGlobalCfg(s.home, { updateMode: 'ask' });
+  const pin = path.join(s.home, 'pin-pid.mjs');
+  fs.writeFileSync(pin, 'Object.defineProperty(process, "pid", { value: 424242, configurable: true });\n');
+  const env = { ...process.env, HOME: s.home, USERPROFILE: s.home, TEMP: s.home, TMP: s.home, CLAUDE_CONFIG_DIR: '', NODE_OPTIONS: '--import=' + pathToFileURL(pin).href };
+  const stampDir = path.join(s.home, '.claude', 'coal', 'coalface');
+  fs.mkdirSync(stampDir, { recursive: true });
+  const planted = path.join(stampDir, 'update-check.424242.tmp');
+  fs.writeFileSync(planted, 'not ours');
+  const r1 = spawnSync(process.execPath, [HOOK], { cwd: s.cwd, env, input: SESSION_START, encoding: 'utf8', timeout: 20000 });
+  assertGraceful(r1);
+  assert.ok(fs.existsSync(planted), 'the hook removed a temp it did not create');
+  assert.equal(fs.readFileSync(planted, 'utf8'), 'not ours', 'the planted temp was changed');
+  // Leg two: the stamp path is a folder, so the rename fails. The writer's own temp (made in this run) must be gone afterwards.
+  fs.rmSync(planted, { force: true });
+  fs.mkdirSync(path.join(stampDir, 'update-check'), { recursive: true });
+  const r2 = spawnSync(process.execPath, [HOOK], { cwd: s.cwd, env, input: SESSION_START, encoding: 'utf8', timeout: 20000 });
+  assertGraceful(r2);
+  assert.ok(!fs.existsSync(planted), 'the writer left its own temp behind after a failed rename');
+});
