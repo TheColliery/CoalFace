@@ -5,8 +5,8 @@
 // structured default field), never copied here as a literal. The QC (b) line must not claim "grep-verified in the returned orders": a correct order
 // carries the old name in its old side, so that check cannot be made on the orders.
 //
-// CF_35A_EXAMPLE, when set, names the example file to read instead of the committed one. It exists so the red proof can run these same assertions against
-// the previous text (scratchpad/35a/cd2-ex.red.txt); nothing else reads it.
+// The tests read the committed files only: no environment override picks the file judged (35a rv2 F6).
+// The factory config's autoFanoutFloor must equal the help default too: a doc default and the value the factory ships can drift apart (35a rv2 F7).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,13 +15,21 @@ import { fileURLToPath } from 'node:url';
 import { CONFIG_SCHEMA } from './lib/config-schema.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXAMPLE = process.env.CF_35A_EXAMPLE || path.join(REPO, 'skills', 'coalface', 'references', 'example.md');
+const EXAMPLE = path.join(REPO, 'skills', 'coalface', 'references', 'example.md');
+const FACTORY_CONFIG = path.join(REPO, 'platform-configs', '.coalface.json');
 
 function autoFanoutFloorDefault() {
   const spec = CONFIG_SCHEMA.find((s) => s.key === 'autoFanoutFloor');
   assert.ok(spec, 'config-schema.mjs has no autoFanoutFloor key');
   const m = spec.help.match(/Range \d+-\d+, default (\d+)/);
   assert.ok(m, 'the autoFanoutFloor help no longer states its default ("Range a-b, default N"), so the floor cannot be read');
+  return Number(m[1]);
+}
+
+// The factory config's value for autoFanoutFloor, read from the shipped file's text (it is JSONC; the key appears once).
+function autoFanoutFloorFactory() {
+  const m = fs.readFileSync(FACTORY_CONFIG, 'utf8').match(/"autoFanoutFloor"\s*:\s*(\d+)/);
+  assert.ok(m, 'platform-configs/.coalface.json has no autoFanoutFloor value');
   return Number(m[1]);
 }
 
@@ -37,6 +45,10 @@ test('35a: the worked example fans out at least the autoFanoutFloor default (a j
   assert.ok(m, 'the example has no receipt line "-> N units"');
   const floor = autoFanoutFloorDefault();
   assert.ok(Number(m[1]) >= floor, `the example's job is ${m[1]} units, below the autoFanoutFloor default ${floor}`);
+});
+
+test('35a: the factory config autoFanoutFloor equals the help default (the value the factory ships is the one the help states)', () => {
+  assert.equal(autoFanoutFloorFactory(), autoFanoutFloorDefault(), 'platform-configs/.coalface.json autoFanoutFloor differs from the help default in config-schema.mjs');
 });
 
 test('35a: the QC (b) line does not claim the invariant is grep-verified in the returned orders', () => {

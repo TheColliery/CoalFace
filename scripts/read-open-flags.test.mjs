@@ -18,15 +18,87 @@ import { gitTestEnv } from './lib/git-env.mjs';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_PATHSPECS = ['hooks', 'skills/coalface/scripts', 'scripts', '.github/scripts'];
 
-// A read open: openSync(<one argument>) or openSync(<one argument>, 'r'). A write open ('wx', flags with O_WRONLY) and a flags expression that names
-// anything else (O_NONBLOCK) do not match, because the argument list then holds a second comma or a parenthesis.
-const OPEN_READ = /\bopenSync\(\s*[^,()]+(,\s*'r'\s*)?\)/;
+// A read open is an openSync call that reads and names no O_NONBLOCK: one argument (the flag defaults to 'r'), a flags argument that is a string
+// starting with r, or a flags argument naming O_RDONLY and neither O_NONBLOCK nor O_WRONLY. The call is found in the text with comments and string
+// contents blanked out, and its argument list is walked with balanced brackets, so a call split over lines, an expression path with parentheses or
+// a double-quoted flag is judged like a one-line call. A hit reports the line of its openSync( token.
+// Limits, stated where they live: a regex literal holding a quote can confuse the blanking; a template literal's ${} contents are blanked; a flags
+// value held in a variable or given as a number is not judged; O_RDWR is not named by the rule.
+const OPEN_CALL_TOKEN = /\bopenSync\s*\(/g;
+
+// Blank out comments and the contents of string and template literals, keeping every newline and every quote, so that brackets and commas inside
+// them cannot move an argument boundary. The raw text is kept beside it, because the flags are read from the raw text.
+function maskCode(text) {
+  const out = text.split('');
+  const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' '; };
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '/' && text[i + 1] === '/') {
+      const e = text.indexOf('\n', i);
+      const end = e < 0 ? text.length : e;
+      blank(i, end);
+      i = end;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const e = text.indexOf('*/', i + 2);
+      const end = e < 0 ? text.length : e + 2;
+      blank(i, end);
+      i = end;
+    } else if (c === "'" || c === '"' || c === '`') {
+      let k = i + 1;
+      while (k < text.length && text[k] !== c) k += text[k] === '\\' ? 2 : 1;
+      blank(i + 1, Math.min(k, text.length));
+      i = k + 1;
+    } else {
+      i++;
+    }
+  }
+  return out.join('');
+}
+
+// The top-level arguments of the call whose '(' sits at index open, read from the raw text; null when the brackets never balance.
+function argsAt(masked, raw, open) {
+  const args = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let k = open; k < masked.length; k++) {
+    const c = masked[k];
+    if (c === '(' || c === '[' || c === '{') {
+      depth++;
+    } else if (c === ')' || c === ']' || c === '}') {
+      depth--;
+      if (depth === 0) {
+        args.push(raw.slice(start, k).trim());
+        return args[args.length - 1] === '' ? args.slice(0, -1) : args;
+      }
+    } else if (c === ',' && depth === 1) {
+      args.push(raw.slice(start, k).trim());
+      start = k + 1;
+    }
+  }
+  return null;
+}
+
+// A blocking read open, judged on its flags argument (the second one).
+function isBlockingReadOpen(args) {
+  if (args === null) return true; // unbalanced: fail closed and report it
+  if (args.length <= 1) return args.length === 1;
+  const flags = args[1];
+  if (/^['"`]r/.test(flags)) return true;
+  if (/O_NONBLOCK|O_WRONLY/.test(flags)) return false;
+  return /O_RDONLY/.test(flags);
+}
 
 export function openReadHits(text) {
+  const masked = maskCode(text);
   const hits = [];
-  text.split('\n').forEach((line, i) => {
-    if (OPEN_READ.test(line)) hits.push({ line: i + 1, text: line.trim() });
-  });
+  const re = new RegExp(OPEN_CALL_TOKEN.source, 'g');
+  let m;
+  while ((m = re.exec(masked)) !== null) {
+    if (!isBlockingReadOpen(argsAt(masked, text, m.index + m[0].length - 1))) continue;
+    const line = text.slice(0, m.index).split('\n').length;
+    hits.push({ line, text: text.split('\n')[line - 1].trim() });
+  }
   return hits;
 }
 
@@ -45,6 +117,11 @@ test('35a control: the read-open rule matches a blocking read open and nothing t
   assert.equal(openReadHits("const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));").length, 0,
     'a read open that names O_NONBLOCK is the fix, never a hit');
   assert.equal(openReadHits("const fd = fs.openSync(temp, 'wx');").length, 0, 'an exclusive write open is not a read');
+  // 35a rv2 F1: four blocking spellings the old per-line matcher missed. Each is a read open with no O_NONBLOCK, so each must be a hit.
+  assert.equal(openReadHits("const fd = fs.openSync(path.join(dir, 'c.json'), 'r');").length, 1, 'an expression path with the r flag is a read open');
+  assert.equal(openReadHits('const fd = fs.openSync(p, "r");').length, 1, 'a double-quoted r flag is a read open');
+  assert.equal(openReadHits('const fd = fs.openSync(file, fs.constants.O_RDONLY);').length, 1, 'O_RDONLY without O_NONBLOCK is a blocking read open');
+  assert.equal(openReadHits("const fd = fs.openSync(\n  p,\n  'r');").length, 1, 'a call split across lines is a read open');
 });
 
 test('35a: no tracked source reader opens a config by name with a blocking read open (O_NONBLOCK names the fix)', () => {
