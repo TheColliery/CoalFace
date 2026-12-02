@@ -72,7 +72,7 @@ function readConfig(file, pin) {
     } else {
       expected = named.isSymbolicLink() ? fs.statSync(file, { bigint: true }) : named;
     }
-    const fd = fs.openSync(file, 'r');
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     let text;
     try {
       const id = fs.fstatSync(fd, { bigint: true });
