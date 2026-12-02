@@ -1,17 +1,21 @@
-// 35a cd4: the bare-interpreter check and the spawn leg of a hooks.json file, as Antigravity starts it.
-// Two shapes of hooks.json are read: the Claude Code shape {"hooks":{<event>:[{"hooks":[{type,command,args}]}]}} and the Antigravity
-// shape {"<plugin>":{<event>:[{type,command}|{matcher,hooks:[...]}]}}. A bare interpreter (node, bash, python, ...) with no script
-// named is a finding: Antigravity starts it with the hook payload on stdin, and the interpreter reads the JSON as a program.
-// Zero-dep (Phoenix #2): node builtins only.
+// 35a cd4 + cd5: the bare-interpreter check, the tracked-file read and the spawn leg of a hooks.json, as Antigravity starts it.
+// Two shapes of hooks.json are judged: the Claude Code shape {"hooks":{<event>:[{"hooks":[{type,command,args}]}]}} and the Antigravity
+// shape {"<plugin>":{<event>:[{type,command}|{matcher,hooks:[...]}]}}. A bare interpreter (node, bash, python, ...) that names no script is
+// a finding: Antigravity starts it with the hook payload on stdin, and the interpreter reads the JSON as a program. A document in neither
+// shape, and a value of the wrong type anywhere in either shape, is a finding too, never a pass.
+// Zero-dep (Phoenix #2): node builtins only, plus the room's own git-env and jsonc helpers.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gitTestEnv } from './git-env.mjs';
+import { parseJsonc } from './jsonc.mjs';
 
 export const BARE_INTERPRETERS = ['node', 'node.exe', 'bash', 'sh', 'python', 'python3', 'pwsh', 'powershell'];
+const EVAL_FLAGS = ['-e', '--eval', '-p', '--print'];
 
-// A command string split as a POSIX shell would split it for an argv array: whitespace separates tokens, single and double
-// quotes group (no escapes: the house's command strings use neither). Throws on an unterminated quote.
+// A command string split as a POSIX shell would split it for an argv array: whitespace separates tokens, single and double quotes
+// group (no escapes: the house's command strings use none). Throws on an unterminated quote.
 export function shellSplit(cmd) {
   const out = [];
   let cur = null;
@@ -40,74 +44,143 @@ export function shellSplit(cmd) {
 
 const baseLower = (p) => String(p).split(/[\\/]/).pop().toLowerCase();
 
-// The Claude Code shape: every command with its args, one row per hook.
-function claudeRows(doc) {
-  const rows = [];
+// A token list names a script when a word after the interpreter is not a flag, or is the code an eval flag takes. Flags alone name nothing.
+function namesScript(tokens) {
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === '') continue;
+    if (!t.startsWith('-')) return true;
+    if (EVAL_FLAGS.includes(t) && i + 1 < tokens.length && tokens[i + 1] !== '') return true;
+    if (t.startsWith('--eval=') || t.startsWith('--print=')) return true;
+  }
+  return false;
+}
+
+// The token list is bare when it starts with an interpreter and names no script.
+const isBare = (tokens) => tokens.length > 0 && BARE_INTERPRETERS.includes(baseLower(tokens[0])) && !namesScript(tokens);
+
+const finding = (shape, event, command) => ({ shape, event, command });
+
+// The Claude Code shape: each hook's command split as a shell would, with its args after it.
+function claudeFindings(doc) {
+  const out = [];
   for (const [event, matchers] of Object.entries(doc.hooks)) {
-    for (const m of Array.isArray(matchers) ? matchers : []) {
-      for (const h of Array.isArray(m && m.hooks) ? m.hooks : []) {
-        rows.push({ shape: 'claude', event, command: h.command, args: h.args });
+    if (!Array.isArray(matchers)) { out.push(finding('claude', event, String(matchers))); continue; }
+    for (const m of matchers) {
+      const hooks = Array.isArray(m && m.hooks) ? m.hooks : [];
+      for (const h of hooks) {
+        const cmd = h && h.command;
+        if (typeof cmd !== 'string') { out.push(finding('claude', event, cmd)); continue; }
+        const args = Array.isArray(h.args) ? h.args.filter((a) => typeof a === 'string') : [];
+        if (isBare([...shellSplit(cmd), ...args])) out.push(finding('claude', event, cmd));
       }
     }
   }
-  return rows;
+  return out;
 }
 
 // The Antigravity shape: a plugin key holding event lists; an entry is a bare hook or a matcher group holding hooks.
 export function antigravityEntries(doc) {
   const rows = [];
   for (const plugin of Object.values(doc)) {
-    if (!plugin || typeof plugin !== 'object') continue;
+    if (!plugin || typeof plugin !== 'object' || Array.isArray(plugin)) continue;
     for (const [event, items] of Object.entries(plugin)) {
-      for (const item of Array.isArray(items) ? items : []) {
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
         const hooks = Array.isArray(item && item.hooks) ? item.hooks : [item];
-        for (const h of hooks) rows.push({ shape: 'antigravity', event, command: h && h.command });
+        for (const h of hooks) rows.push({ event, command: h && h.command });
       }
     }
   }
   return rows;
 }
 
-// Every hook of the document that names no script. A document in neither shape is one finding of its own, never a pass.
-export function bareCommands(doc) {
-  const isClaude = doc && typeof doc.hooks === 'object' && doc.hooks !== null && !Array.isArray(doc.hooks);
-  if (!isClaude && !(doc && typeof doc === 'object' && !Array.isArray(doc))) {
-    return [{ shape: 'unknown', event: '(document)', command: '' }];
+function antigravityFindings(doc) {
+  const out = [];
+  for (const [plugin, value] of Object.entries(doc)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) { out.push(finding('antigravity', `(plugin ${plugin})`, String(value))); continue; }
+    for (const [event, items] of Object.entries(value)) {
+      if (!Array.isArray(items)) { out.push(finding('antigravity', event, String(items))); continue; }
+      for (const item of items) {
+        const hooks = Array.isArray(item && item.hooks) ? item.hooks : [item];
+        for (const h of hooks) {
+          const cmd = h && h.command;
+          if (typeof cmd !== 'string') { out.push(finding('antigravity', event, cmd)); continue; }
+          if (isBare(shellSplit(cmd))) out.push(finding('antigravity', event, cmd));
+        }
+      }
+    }
   }
-  if (isClaude) {
-    return claudeRows(doc).filter((r) => {
-      if (!BARE_INTERPRETERS.includes(baseLower(r.command))) return false;
-      return !(Array.isArray(r.args) && r.args.some((a) => typeof a === 'string' && a.length > 0));
-    });
-  }
-  return antigravityEntries(doc).filter((r) => {
-    if (typeof r.command !== 'string') return true;
-    const tokens = shellSplit(r.command);
-    return BARE_INTERPRETERS.includes(baseLower(tokens[0] ?? '')) && tokens.length < 2;
-  });
+  return out;
 }
 
-// Runs one Antigravity command entry the way Antigravity starts a hook: the argv from shellSplit (no shell), the plugin folder as the
-// working folder, a PreInvocation payload on stdin (the camelCase fields the adapter documents), and a sandbox for every
-// temp and home variable (hooks-safety section 7). The CLAUDE_* variables are removed. Returns the spawnSync result.
-export function runAntigravityEntry(command, pluginRoot, sandboxRoot) {
-  const argv = shellSplit(command);
+// Every hook of one parsed hooks.json that is bare, or of a type the check cannot judge. A document in neither shape is one finding.
+export function bareCommands(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || Object.keys(doc).length === 0) {
+    return [finding('unknown', '(document)', '')];
+  }
+  if (doc.hooks && typeof doc.hooks === 'object' && !Array.isArray(doc.hooks)) return claudeFindings(doc);
+  return antigravityFindings(doc);
+}
+
+// Every hooks.json git tracks in the tree at root, in any folder, read as JSONC (cd5 F2). Returns the files read and the findings.
+export function checkTrackedHooks(root) {
+  const r = spawnSync('git', ['ls-files', '-z'], {
+    cwd: root, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024, env: gitTestEnv(path.dirname(root)),
+  });
+  if (r.status !== 0) throw new Error(`git ls-files failed in ${root}: ${r.stderr}`);
+  const files = r.stdout.split('\0').filter((p) => path.basename(p) === 'hooks.json');
+  const findings = [];
+  for (const rel of files) {
+    for (const f of bareCommands(parseJsonc(fs.readFileSync(path.join(root, rel), 'utf8')))) {
+      findings.push(`${rel}: ${f.shape} shape, event ${f.event}, command ${JSON.stringify(f.command)}`);
+    }
+  }
+  return { files, findings };
+}
+
+const MARKER_NAME = /^ag-conductor-[0-9a-z]+\.marker$/;
+
+// The spawn leg (cd5 F3): one Antigravity entry started as Antigravity starts it, and the problems found in what it did. Returns [] when it
+// passes. A PreInvocation entry gets the camelCase payload and must write its marker into the sandbox; any other event is refused by name,
+// because it needs its own payload and its own assertions before it is started.
+export function spawnProblems(entry, pluginRoot, sandboxRoot) {
+  if (entry.event !== 'PreInvocation') {
+    throw new Error(`no test payload for event ${entry.event}: write its payload and its assertions before a ${entry.event} entry is started`);
+  }
+  const argv = shellSplit(entry.command);
+  if (argv.length === 0) return ['empty command: nothing to start'];
   const ws = path.join(sandboxRoot, 'ws');
   fs.mkdirSync(ws, { recursive: true });
   const env = { ...process.env, HOME: sandboxRoot, USERPROFILE: sandboxRoot, TEMP: sandboxRoot, TMP: sandboxRoot, TMPDIR: sandboxRoot };
   for (const k of Object.keys(env)) if (/^CLAUDE_/i.test(k)) delete env[k];
   const payload = JSON.stringify({
-    conversationId: 'cd4-conversation',
+    conversationId: 'cd5-conversation',
     workspacePaths: [ws],
     transcriptPath: path.join(sandboxRoot, 'transcript.jsonl'),
   });
-  return spawnSync(argv[0], argv.slice(1), {
-    cwd: pluginRoot,
-    env,
-    input: payload,
-    encoding: 'utf8',
-    timeout: 20000,
-    killSignal: 'SIGKILL',
-    windowsHide: true,
+  const r = spawnSync(argv[0], argv.slice(1), {
+    cwd: pluginRoot, env, input: payload, encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL', windowsHide: true,
   });
+  const problems = [];
+  if (r.error) {
+    problems.push(`the spawn failed: ${r.error.message}`);
+  } else {
+    if (r.status !== 0) problems.push(`exit ${r.status}`);
+    if (r.stderr !== '') problems.push(`stderr ${JSON.stringify(r.stderr)}`);
+    const out = (r.stdout || '').trim();
+    if (out !== '') {
+      let obj = null;
+      try { obj = JSON.parse(out); } catch { problems.push(`stdout is not one JSON object: ${JSON.stringify(out.slice(0, 200))}`); }
+      if (obj) {
+        if (JSON.stringify(Object.keys(obj)) !== '["injectSteps"]') problems.push('the sanctioned output is injectSteps and nothing else');
+        else if (typeof obj.injectSteps[0].ephemeralMessage !== 'string') problems.push('injectSteps[0].ephemeralMessage must be a string');
+      }
+    }
+  }
+  const coalface = path.join(sandboxRoot, 'coalface');
+  const markers = fs.existsSync(coalface) ? fs.readdirSync(coalface).filter((n) => MARKER_NAME.test(n)) : [];
+  if (markers.length !== 1) problems.push(`state: expected one adapter marker in ${coalface}, found ${markers.length}`);
+  return problems;
 }
