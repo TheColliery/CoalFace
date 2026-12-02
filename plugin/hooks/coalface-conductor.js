@@ -336,7 +336,7 @@ const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 // home (~/.claude/.coalface.json) is UNCHANGED by this pass -- a scoping decision, not a
 // settled fact: the design doc's opening paragraph implies every skill's global home moves
 // to ~/.claude/coal/<skill>/, but this room's own checklist item 3 names only the
-// update-check stamp, and CoalBoard's shipped precedent in the same campaign made the
+// update-check stamp, and CoalBoard's shipped precedent in the same namespace move made the
 // identical narrower call. The doc itself is inconsistent here, and it was left open rather than resolved in this room.
 // The merged config PLUS the notices a report-capable caller emits: one
 // `LEGACY:` line when the winning project file is a legacy shape (this names the
@@ -423,7 +423,7 @@ function floorOf(cfg) {
 // the HOOK only SCHEDULES (a throttled, crash-safe stamp — written BEFORE the directive
 // prints, so a crash never re-nags; no network ever, Phoenix #7); the AGENT verifies the
 // latest tag online (the /coalface:update procedure) and offers the update.
-// The machine-global half of that change: the stamp's new home is
+// The machine-global half of the config-namespace move (see `walkProject`): the stamp's new home is
 // ~/.claude/coal/coalface/update-check. Read-new-fallback-old (a pre-migration stamp's
 // throttle window still holds -- no re-nag on the first post-migration run) /
 // write-new-drop-old (every write lands only at the new path; an old-shape file found on
