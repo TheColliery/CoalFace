@@ -58,6 +58,8 @@ const TESTS = [
   'scripts/skill-evaluator-pin.test.mjs',
   'scripts/skill-houseid.test.mjs',
   'scripts/read-open-flags.test.mjs',
+  'scripts/skill-example.test.mjs',
+  'scripts/security-doc.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/verify.test.mjs',
   'scripts/build-claude-ai-zips.test.mjs',
