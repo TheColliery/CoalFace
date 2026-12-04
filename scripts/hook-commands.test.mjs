@@ -76,6 +76,76 @@ test('cd5 F1 controls: an interpreter that names a script (or an eval) passes, i
   assert.deepEqual(wrongly, [], `the bare-interpreter check refused these, which name a script:\n  ${wrongly.join('\n  ')}`);
 });
 
+// rv7 N1: in the exec form (an args array present) command is ONE executable path, so a spaced path must not be split into words.
+test('rv7 N1: a spaced exec-form interpreter path with no script is found (args present, command is one path)', () => {
+  const cases = [
+    { label: 'claude exec form: spaced path, args []', doc: claudeDoc({ command: 'C:/Program Files/nodejs/node.exe', args: [] }) },
+    { label: 'claude exec form: spaced path, args ["--no-warnings"]', doc: claudeDoc({ command: 'C:/Program Files/nodejs/node.exe', args: ['--no-warnings'] }) },
+  ];
+  const missed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
+  assert.deepEqual(missed, [], `the exec form with a spaced path passed:\n  ${missed.join('\n  ')}`);
+});
+
+// rv7 N1 control: the same spaced path with a script in args passes, so the fix cannot refuse everything.
+test('rv7 N1 control: a spaced exec-form interpreter path that names a script in args passes', () => {
+  assert.equal(HC.bareCommands(claudeDoc({ command: 'C:/Program Files/nodejs/node.exe', args: ['hooks/x.js'] })).length, 0);
+});
+
+// rv7 N2: a value-taking flag (-r, --require, --import, --loader) takes the next word as its value, which is not a script.
+test('rv7 N2: a value-taking flag does not name its value as a script, in both shapes', () => {
+  const cases = [
+    { label: 'ag: "node --require x.js" (value is not a script)', doc: agDoc('node --require x.js') },
+    { label: 'ag: "node --import x.mjs" (value is not a script)', doc: agDoc('node --import x.mjs') },
+    { label: 'ag: "node --require=x.js" (inline value, no script)', doc: agDoc('node --require=x.js') },
+    { label: 'claude: "node" with args ["--require", "x.js"]', doc: claudeDoc({ command: 'node', args: ['--require', 'x.js'] }) },
+    { label: 'claude: "node" with args ["--loader", "x.mjs"]', doc: claudeDoc({ command: 'node', args: ['--loader', 'x.mjs'] }) },
+  ];
+  const missed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
+  assert.deepEqual(missed, [], `a value-taking flag passed as naming a script:\n  ${missed.join('\n  ')}`);
+});
+
+// rv7 N2 control: a value flag followed by a real script still passes.
+test('rv7 N2 control: a value flag then a real script still names a script and passes', () => {
+  assert.equal(HC.bareCommands(agDoc('node --require x.js hooks/ag-conductor.js PreInvocation')).length, 0);
+  assert.equal(HC.bareCommands(claudeDoc({ command: 'node', args: ['--require', 'x.js', 'hooks/x.js'] })).length, 0);
+});
+
+// rv7 N4: an eval flag with EMPTY inline code (--eval=, --print=) runs nothing, so it names no script.
+test('rv7 N4: an empty inline eval (--eval=, --print=) names no script and is found, in both shapes', () => {
+  const cases = [
+    { label: 'ag: "node --eval=" (empty code)', doc: agDoc('node --eval=') },
+    { label: 'ag: "node --print=" (empty code)', doc: agDoc('node --print=') },
+    { label: 'claude: "node" with args ["--eval="]', doc: claudeDoc({ command: 'node', args: ['--eval='] }) },
+  ];
+  const missed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
+  assert.deepEqual(missed, [], `an empty inline eval passed as naming a script:\n  ${missed.join('\n  ')}`);
+});
+
+// rv7 N4 control: an inline eval WITH code still names its code and passes.
+test('rv7 N4 control: an inline eval with code still passes', () => {
+  assert.equal(HC.bareCommands(agDoc('node --eval=1')).length, 0);
+});
+
+// rv7 N3: the .exe forms of the other interpreters on Windows are the same interpreter with no script, and are found too.
+test('rv7 N3: a bare .exe interpreter (python.exe, pwsh.exe, powershell.exe, bash.exe, sh.exe, python3.exe) is found, in both shapes', () => {
+  const cases = [
+    { label: 'ag: "python.exe" (no script)', doc: agDoc('python.exe') },
+    { label: 'ag: "pwsh.exe" (no script)', doc: agDoc('pwsh.exe') },
+    { label: 'ag: "powershell.exe" (no script)', doc: agDoc('powershell.exe') },
+    { label: 'ag: "bash.exe" (no script)', doc: agDoc('bash.exe') },
+    { label: 'ag: "sh.exe" (no script)', doc: agDoc('sh.exe') },
+    { label: 'ag: "python3.exe" (no script)', doc: agDoc('python3.exe') },
+    { label: 'claude: "powershell.exe", no args', doc: claudeDoc({ command: 'powershell.exe' }) },
+  ];
+  const missed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
+  assert.deepEqual(missed, [], `a bare .exe interpreter passed:\n  ${missed.join('\n  ')}`);
+});
+
+// rv7 N3 control: a .exe interpreter that names a script still passes.
+test('rv7 N3 control: a .exe interpreter that names a script still passes', () => {
+  assert.equal(HC.bareCommands(agDoc('python.exe hooks/x.py PreInvocation')).length, 0);
+});
+
 // cd5 (the cd4 rot-canary finding): a document in neither shape is one finding, never a pass.
 test('cd5: a document in neither shape is one finding, never a pass', () => {
   assert.equal(HC.bareCommands({}).length, 1, 'an empty document passed');

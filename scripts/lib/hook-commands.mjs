@@ -11,7 +11,13 @@ import { spawnSync } from 'node:child_process';
 import { gitTestEnv } from './git-env.mjs';
 import { parseJsonc } from './jsonc.mjs';
 
-export const BARE_INTERPRETERS = ['node', 'node.exe', 'bash', 'sh', 'python', 'python3', 'pwsh', 'powershell'];
+// rv7 N3: the Windows .exe forms of each interpreter are listed too. LIMIT, named not judged: a WRAPPER (cmd /c node, env node,
+// bash -c "node", sh -c "node") is not unwrapped, so a wrapped bare interpreter passes. A non-flag word is taken as a script
+// without checking that it names a file (a placeholder such as ${CLAUDE_PLUGIN_ROOT} or __COALFACE_DIR__ cannot be resolved here).
+export const BARE_INTERPRETERS = [
+  'node', 'node.exe', 'bash', 'bash.exe', 'sh', 'sh.exe', 'python', 'python.exe', 'python3', 'python3.exe',
+  'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
+];
 const EVAL_FLAGS = ['-e', '--eval', '-p', '--print'];
 
 // A command string split as a POSIX shell would split it for an argv array: whitespace separates tokens, single and double quotes
@@ -45,13 +51,17 @@ export function shellSplit(cmd) {
 const baseLower = (p) => String(p).split(/[\\/]/).pop().toLowerCase();
 
 // A token list names a script when a word after the interpreter is not a flag, or is the code an eval flag takes. Flags alone name nothing.
+// rv7 N2: a value-taking flag's next word is its value, never a script.
+const VALUE_FLAGS = ['-r', '--require', '--import', '--loader'];
 function namesScript(tokens) {
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
     if (t === '') continue;
     if (!t.startsWith('-')) return true;
+    if (VALUE_FLAGS.includes(t)) { i++; continue; }
     if (EVAL_FLAGS.includes(t) && i + 1 < tokens.length && tokens[i + 1] !== '') return true;
-    if (t.startsWith('--eval=') || t.startsWith('--print=')) return true;
+    // rv7 N4: an inline eval names its code only when the code is non-empty (--eval= runs nothing).
+    if ((t.startsWith('--eval=') && t.length > '--eval='.length) || (t.startsWith('--print=') && t.length > '--print='.length)) return true;
   }
   return false;
 }
@@ -71,8 +81,11 @@ function claudeFindings(doc) {
       for (const h of hooks) {
         const cmd = h && h.command;
         if (typeof cmd !== 'string') { out.push(finding('claude', event, cmd)); continue; }
-        const args = Array.isArray(h.args) ? h.args.filter((a) => typeof a === 'string') : [];
-        if (isBare([...shellSplit(cmd), ...args])) out.push(finding('claude', event, cmd));
+        // rv7 N1: with an args array this is the exec form, where command is ONE executable path (a spaced path is not split).
+        const execForm = Array.isArray(h.args);
+        const args = execForm ? h.args.filter((a) => typeof a === 'string') : [];
+        const tokens = execForm ? [cmd, ...args] : shellSplit(cmd);
+        if (isBare(tokens)) out.push(finding('claude', event, cmd));
       }
     }
   }
