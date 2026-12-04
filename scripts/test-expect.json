@@ -26,7 +26,7 @@
   "scripts/skill-evaluator-pin.test.mjs": 46,
   "scripts/read-open-flags.test.mjs": 3,
   "scripts/hook-commands.test.mjs": 18,
-  "scripts/skill-example.test.mjs": 4,
+  "scripts/skill-example.test.mjs": 5,
   "scripts/security-doc.test.mjs": 3,
   "scripts/skill-houseid.test.mjs": 3,
   "scripts/build-plugin.test.mjs": 14,

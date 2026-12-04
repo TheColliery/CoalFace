@@ -33,6 +33,20 @@ function autoFanoutFloorFactory() {
   return Number(m[1]);
 }
 
+// The literal that floorOf falls back to when the config value is out of range, read from the conductor's text (the hook cannot import the factory file).
+function conductorFloorFallback(text) {
+  const m = text.match(/function floorOf\(cfg\) \{[\s\S]*?: (\d+);\s*\}/);
+  assert.ok(m, 'hooks/coalface-conductor.js: floorOf no longer ends in a numeric fallback, so the floor fallback cannot be read');
+  return Number(m[1]);
+}
+
+// 35a rv3-2 (nit): the hook's own fallback literal must equal the factory floor it stands in for; a drift is the defect, not a comment.
+test('35a rv3-2: the conductor floorOf fallback literal equals the factory autoFanoutFloor', () => {
+  const conductor = fs.readFileSync(path.join(REPO, 'hooks', 'coalface-conductor.js'), 'utf8');
+  assert.equal(conductorFloorFallback(conductor), autoFanoutFloorFactory(),
+    'hooks/coalface-conductor.js floorOf falls back to a literal that differs from platform-configs/.coalface.json autoFanoutFloor');
+});
+
 function qcBLine(text) {
   const line = text.split('\n').find((l) => l.includes('**(b) SPEC:**'));
   assert.ok(line, 'the example has no QC (b) SPEC line');
