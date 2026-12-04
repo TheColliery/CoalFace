@@ -19,7 +19,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_PATHSPECS = ['hooks', 'skills/coalface/scripts', 'scripts', '.github/scripts'];
 
 // A read open is an openSync call that reads and names no O_NONBLOCK: one argument (the flag defaults to 'r'), a flags argument that is a string
-// starting with r, or a flags argument naming O_RDONLY and neither O_NONBLOCK nor O_WRONLY. The call is found in the text with comments and string
+// starting with r, a flags argument that is the literal undefined or null (both read as the default O_RDONLY), or a flags argument naming
+// O_RDONLY and neither O_NONBLOCK nor O_WRONLY. The call is found in the text with comments and string
 // contents blanked out, and its argument list is walked with balanced brackets, so a call split over lines, an expression path with parentheses or
 // a double-quoted flag is judged like a one-line call. A hit reports the line of its openSync( token.
 // Limits, stated where they live: a regex literal holding a quote can confuse the blanking; a template literal's ${} contents are blanked; a flags
@@ -85,6 +86,7 @@ function isBlockingReadOpen(args) {
   if (args.length <= 1) return args.length === 1;
   const flags = args[1];
   if (/^['"`]r/.test(flags)) return true;
+  if (/^(undefined|null)$/.test(flags)) return true; // T-35a-rv3-1: Node reads these as the default flags, O_RDONLY
   if (/O_NONBLOCK|O_WRONLY/.test(flags)) return false;
   return /O_RDONLY/.test(flags);
 }
@@ -122,6 +124,13 @@ test('35a control: the read-open rule matches a blocking read open and nothing t
   assert.equal(openReadHits('const fd = fs.openSync(p, "r");').length, 1, 'a double-quoted r flag is a read open');
   assert.equal(openReadHits('const fd = fs.openSync(file, fs.constants.O_RDONLY);').length, 1, 'O_RDONLY without O_NONBLOCK is a blocking read open');
   assert.equal(openReadHits("const fd = fs.openSync(\n  p,\n  'r');").length, 1, 'a call split across lines is a read open');
+});
+
+// T-35a-rv3-1 (rv3 arm 11): Node reads an undefined or null flags argument as O_RDONLY (the flags default), so it is a blocking read open.
+test('35a rv3-1: a read open whose flags argument is the literal undefined or null is a blocking read open', () => {
+  assert.equal(openReadHits('const fd = fs.openSync(p, undefined, 0o600);').length, 1, 'fs.openSync(p, undefined, mode) reads as O_RDONLY: a hit');
+  assert.equal(openReadHits('const fd = fs.openSync(p, null);').length, 1, 'fs.openSync(p, null) reads as O_RDONLY: a hit');
+  assert.equal(openReadHits("const fd = fs.openSync(p, undefined, 0o600); // fs.openSync(p, 'r')").length, 1, 'the comment does not hide the call');
 });
 
 test('35a: no tracked source reader opens a config by name with a blocking read open (O_NONBLOCK names the fix)', () => {
