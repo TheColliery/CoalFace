@@ -402,9 +402,16 @@ function readCfg(ownAgentDir) {
 // message would otherwise be empty, so a notice-only message still carries exactly ONE
 // prefix and a notice never doubles one. Newline-separated so each notice is its
 // own greppable line and the flock's exemplar `IGNORED: ...` shape stays verbatim.
+// CWE-117: a notice carries a path a stranger's folder name can hold, so every control character and both Unicode line
+// separators are written as a \uXXXX escape before the line is joined. A forged line then stays one visibly escaped line.
+const RAW_NOTICE_CHAR = new RegExp('[\\x00-\\x1f\\x7f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g');
+const noticeEscape = (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0');
 function appendNotices(msg, notices) {
   let m = msg;
-  for (const n of notices) m += (m ? '\n' : '[CoalFace] ') + n;
+  for (const n of notices) {
+    const safe = String(n).replace(RAW_NOTICE_CHAR, noticeEscape);
+    m += (m ? '\n' : '[CoalFace] ') + safe;
+  }
   return m;
 }
 

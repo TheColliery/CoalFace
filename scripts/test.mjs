@@ -62,6 +62,7 @@ const TESTS = [
   'scripts/hook-commands.test.mjs',
   'scripts/skill-example.test.mjs',
   'scripts/skill-offstate-first.test.mjs',
+  'scripts/notice-escape.test.mjs',
   'scripts/security-doc.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/verify.test.mjs',
