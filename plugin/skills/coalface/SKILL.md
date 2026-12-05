@@ -87,6 +87,14 @@ O1 RECEIPT (8, always) · O2 HEADS-UP (3, conditional) · O3 self error-report i
 
 ## The flow (fixed order)
 
+**OFF-STATE FIRST — before step 1, on every route (manual `/coalface`, a hook line, a sibling hand-off), whether or not a hook line appeared this session.** Read BOTH files, then check each line before deciding anything:
+1. Global: `~/.claude/.coalface.json`. The hook reads it under `os.homedir()` and does NOT honour `CLAUDE_CONFIG_DIR`: read this path, not the variable's.
+2. Project: the first file that exists in the walk of `## Config + self-update`, canonical `.claude/coal/coalface.json` first.
+3. `coalfaceMode` `off`: say plainly that CoalFace is off; convene nothing, even by manual `/coalface` (F15, P26). Do the task yourself as a plain agent: no contract, no fan-out.
+4. `coalfaceMode`: a project file may only quieten it, never past global's explicit value, or `auto` when global is silent.
+5. `updateMode` (default `ask`): `off` = make no update check; `remind` = one line, no check; `ask` = offer the check; `auto` = standing consent for the CHECK only, never the update, which the user runs.
+6. Unreadable file: skipped (the hook prints an `UNREADABLE:` line); the clamp falls to the default floor, `coalfaceMode` `auto`, `updateMode` `ask`.
+
 **1 · SCOUT (mandatory, P3).** Scout returns: the SPOT LIST (file/range or unit id) · the DEPENDENCY GRAPH · the INVARIANTS to lock · the DOMAIN GATE · the recommended SWARM-MODE · the SHARED-DIGEST (paid once, shipped in every contract, P4).
 
 **2 · PARTITION (deterministic, P5/P6).** Interval-intersection on spot ranges: overlapping spots merge into one unit or chain by dependency. A unit below the min-unit floor merges with a neighbor. Only the floor merges independent spots; wave width bounds each wave, never the unit count (`references/taxonomy.md`).

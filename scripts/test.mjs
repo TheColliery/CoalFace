@@ -61,6 +61,7 @@ const TESTS = [
   // 35a cd4: no hooks.json names a bare interpreter with no script, and each Antigravity entry starts as Antigravity starts it.
   'scripts/hook-commands.test.mjs',
   'scripts/skill-example.test.mjs',
+  'scripts/skill-offstate-first.test.mjs',
   'scripts/security-doc.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/verify.test.mjs',
