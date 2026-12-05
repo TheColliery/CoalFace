@@ -4,6 +4,17 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.15.22] - 2026-12-05
+
+Manual route reads config first; notices escape controls
+
+### Security
+- **The manual `/coalface` route reads the merged config before its first step.** Before this release, `SKILL.md` had no step that read the merged config before the agent acted. The conductor prints nothing when `coalfaceMode` is `off`, so an off-state set in config rested on the agent choosing to read a file, and a manual `/coalface` could convene the contract anyway. The skill now reads both config files and checks every off-state before its first acting step. Prose strength: the step is the agent's own instruction, and the claim is not enforced by code on this route. Affected: v0.1.0-beta.1 through v0.15.21 (every tag from v0.1.0-beta.1 on carries the manual `except off` refusal and no read-first step; read at v0.1.0-beta.1, v0.3.6 and v0.15.21). Walk: `[walk: n PASS of N at the fix, to be filled from the walk's record]`. — test: `scripts/skill-offstate-first.test.mjs`
+- **A config notice escapes control characters before it is printed.** The SessionStart and Antigravity config notices printed a folder path as is, so a control character in a folder name could forge a line in the agent's context (CWE-117). Notices now escape C0 controls, DEL, U+2028 and U+2029 at both emit sites. A cloned repository can trigger the notice, but the path bytes come only from folder names, on a filesystem that allows control characters in names. Affected: v0.10.0 through v0.15.21 (the notice path was added in v0.10.0). — test: `scripts/notice-escape.test.mjs`
+
+### Changed
+- **A project may quieten `updateMode` as well as `coalfaceMode`.** The merged-config line in `SKILL.md` now names both keys; the hook clamp that already held `updateMode` to quieten-only is now stated where the agent reads it. — test: none (prose, the hook clamp is unchanged)
+
 ## [0.15.21] - 2026-12-02
 
 A FIFO config no longer hangs a reader; the stamp and example are fixed
