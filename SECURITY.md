@@ -39,15 +39,15 @@ The clean `plugin/` distribution is generated from source by `node scripts/build
 
 CoalFace is evaluated against [NVIDIA SkillSpector](https://github.com/NVIDIA/skillspector), run locally through `uvx` (`uvx --from git+https://github.com/NVIDIA/skillspector.git skillspector scan <plugin> --format json`; no install), static stage only (`--no-llm`, the documented false-positive-prone baseline).
 
-* **Scan:** 2026-11-06, CoalFace v0.15.2 dist (`plugin/`, commit `d2af2c3`, the `v0.15.2` tag), SkillSpector v2.13.4 pinned to commit `5482446` (`54824463814a0be01360792523ec7245a69190fc`).
-* **Score:** 100/100 (CRITICAL static). **20 findings, none a defect**, each read at its source line. The report JSON is not shipped.
+* **Scan:** 2026-12-02 (report `scanned_at` 2026-12-02T05:41:28Z), CoalFace v0.15.21 (`plugin/`, the `v0.15.21` tag). The report names no commit. Scanner version and pin: not stated in the report, not re-read in this unit (owed).
+* **Score:** 85/100 (CRITICAL static, recommendation DO_NOT_INSTALL, max issue severity HIGH). **17 findings**, each class below read from the report; the per-finding source reading is owed.
 * **Finding classes:**
-  * RA1 Self-Modification ×16—the string "self-update" in comments, directive text, the `/coalface:update` command, `plugin.json` and the SKILL.md config section. The hook only schedules a throttled check with no network; the command tells the agent to offer `claude plugin update` and never apply it unasked; no hook enforces that, and the user runs the update.
-  * AS1 ×1—a comment in `hooks/ag-conductor.js` naming a file-copy install location; the file never reads or writes that path.
-  * AR1 ×1—the SKILL.md row "queue it, never refuse", about workers above the admission cap, not model refusals.
-  * RA2 ×1—a comment in the conductor listing config paths a user might mistype; the code it describes only checks whether those paths exist, and stores nothing across sessions.
+  * RA1 Self-Modification ×14—the string "self-update" in comments, directive text, the `/coalface:update` command, `plugin.json` and the SKILL.md config section. The hook only schedules a throttled check with no network; the command tells the agent to offer `claude plugin update` and never apply it unasked.
+  * AS1 ×1—a comment in `hooks/ag-conductor.js` naming a file-copy install location.
+  * RA2 ×1—a comment in the conductor listing config paths a user might mistype.
   * BH1 ×1—the scanner's note that `hooks/hooks.json` registers a lifecycle hook.
-* **Coverage:** partial, 12 of 17 files fully inspected. `hooks/ag-conductor.js`, `skills/coalface/scripts/admission.mjs`, `skills/coalface/scripts/machine-reading.mjs` and the root `hooks.json` reached the scanner's parser span limit and `hooks/hooks.json` is opaque to it, so those five were read by hand.
+  * AR1 is no longer reported and is removed from this list.
+* **Coverage:** not re-read in this unit (owed).
 
 A re-scan is run when this repo's own version bump calls for it (the automatic baseline-diff trigger is planned and not yet wired) or on a genuinely new attack surface, not on every release—this pins the last version actually verified. Earlier scans are in this file's git history.
 
