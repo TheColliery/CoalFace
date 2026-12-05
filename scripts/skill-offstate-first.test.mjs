@@ -55,3 +55,15 @@ test('36r round 2: the off answer says it is NOT a scout, units or waves, or a s
   assert.ok(/turn (it )?on/i.test(step), 'the step does not say how to turn CoalFace on');
   assert.ok(/project file/i.test(step), 'the turn-on line does not name the project file');
 });
+
+// 36s (round 3, the reviewer's F-1 on 36r): the turn-on line must name BOTH ways the off can arrive. A project off is changed in the project
+// file; a global off is changed in the global file, because a project value cannot raise the mode past global's floor (item 4). Both: change both.
+test('36s round 3: the turn-on line names the global file for a global off and the project file for a project off', () => {
+  const step = offStateStep(fs.readFileSync(SKILL, 'utf8'));
+  const at = step.indexOf('how to turn it on');
+  assert.ok(at >= 0, 'the step has no turn-on line');
+  const turn = step.slice(at, step.indexOf('\n4.'));
+  assert.ok(turn.includes('~/.claude/.coalface.json'), 'the turn-on line does not name the global file for a global off');
+  assert.ok(/global `off`/.test(turn), 'the turn-on line does not name a global off');
+  assert.ok(/project `off`/.test(turn), 'the turn-on line does not name a project off');
+});
