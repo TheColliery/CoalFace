@@ -163,7 +163,8 @@ test('the image line still passes with a trailing comment, a tab before it, CRLF
     assert.equal(r.ok, true, `tail ${JSON.stringify(tail)} failed: ${JSON.stringify(r.problems)}`);
   }
   const real = fs.readFileSync(path.join(HERE, '..', '.github', 'workflows', 'skill-checks.yml'), 'utf8');
-  const r = checkPin({ workflowText: real, tagCommit: TAG, bundleText: bundleYaml() });
+  // The real workflow is checked against the release it pins now (v1.2.1, the 36m move), not the v1.0.1 fixtures it pinned before.
+  const r = checkPin({ workflowText: real, tagCommit: TAG_121, bundleText: bundleYaml({ sha: WORKFLOW_121, digest: DIGEST_121 }) });
   assert.equal(r.ok, true, `real workflow failed: ${JSON.stringify(r.problems)}`);
 });
 
