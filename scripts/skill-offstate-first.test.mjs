@@ -44,3 +44,14 @@ test('36p item 1: the OFF-STATE FIRST step holds whether or not a hook line appe
   const step = offStateStep(fs.readFileSync(SKILL, 'utf8'));
   assert.ok(/whether or not/i.test(step), 'the step does not say it holds whether or not a hook line appeared');
 });
+
+// 36r (round 2, the 36q walk): the off answer is the user's task done plainly. The step must say what it IS NOT (no scout, no units or waves,
+// no spawn), and say how to turn CoalFace on, so a user asking for those artifacts gets a true answer and no contract.
+test('36r round 2: the off answer says it is NOT a scout, units or waves, or a spawn, and names how to turn it on', () => {
+  const step = offStateStep(fs.readFileSync(SKILL, 'utf8'));
+  assert.ok(/\b(no|not a?)\b[^.\n]{0,40}\bscout\b/i.test(step), 'the step does not say the off answer is not a scout');
+  assert.ok(/\bunits\b/i.test(step) && /\bwaves\b/i.test(step), 'the step does not say the off answer is not units or waves');
+  assert.ok(/\bspawn\b/i.test(step), 'the step does not say the off answer spawns nothing');
+  assert.ok(/turn (it )?on/i.test(step), 'the step does not say how to turn CoalFace on');
+  assert.ok(/project file/i.test(step), 'the turn-on line does not name the project file');
+});
