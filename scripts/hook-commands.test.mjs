@@ -119,6 +119,9 @@ test('36t item 2 (T-36a-rv3-1): a value-taking flag with no script after it is a
     { label: 'ag: "node --input-type module" (value is not a script)', doc: agDoc('node --input-type module') },
     { label: 'ag: "node --env-file .env" (value is not a script)', doc: agDoc('node --env-file .env') },
     { label: 'claude: "node" with args ["--title", "dev"]', doc: claudeDoc({ command: 'node', args: ['--title', 'dev'] }) },
+    // 36t F-3: --inspect-port and --debug-port take a required value (node --help: --inspect-port=[host:]port; the host is the optional part).
+    { label: 'ag: "node --inspect-port 9229" (port value is not a script)', doc: agDoc('node --inspect-port 9229') },
+    { label: 'ag: "node --debug-port 9229" (port value is not a script)', doc: agDoc('node --debug-port 9229') },
   ];
   const missed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
   assert.deepEqual(missed, [], `a value-taking flag passed as naming a script:\n  ${missed.join('\n  ')}`);

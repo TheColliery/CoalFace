@@ -58,12 +58,14 @@ const baseLower = (p) => String(p).split(/[\\/]/).pop().toLowerCase();
 
 // A token list names a script when a word after the interpreter is not a flag, or is the code an eval flag takes. Flags alone name nothing.
 // rv7 N2: a value-taking flag's next word is its value, never a script. 36t item 2 (T-36a-rv3-1): the list is every Node 24 flag that node --help
-// prints with a required "=..." value (read 2026-12-06 on node 24, the box's own; a bracketed "[=...]" value is optional and takes no next word).
+// prints with a required "=..." value (read 2026-12-06 with node --help on the box's node, v26.14.0; a bracketed "[=...]" value is optional and takes
+// no next word; --inspect-port and --debug-port are listed although their help line is "--inspect-port=[host:]port": the port is required, only the host is optional).
 // PARTIAL for other Node lines: a flag a later Node adds with a separate value is not in it until this list is re-read from that node --help.
 const VALUE_FLAGS = [
   '-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--title', '--input-type', '--env-file',
   '--env-file-if-exists', '--disable-warning', '--diagnostic-dir', '--openssl-config', '--redirect-warnings', '--report-filename',
   '--secure-heap', '--secure-heap-min', '--unhandled-rejections', '--watch-path', '--max-http-header-size',
+  '--inspect-port', '--debug-port',
 ];
 function namesScript(tokens) {
   const evalFlags = EVAL_FLAGS_BY_INTERPRETER[baseLower(tokens[0]).replace(/\.exe$/, '')] || [];
