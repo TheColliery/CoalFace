@@ -72,9 +72,11 @@ function namesScript(tokens) {
     if (t === '') continue;
     if (!t.startsWith('-')) return true;
     if (VALUE_FLAGS.includes(t)) { i++; continue; }
-    if (evalFlags.includes(t.toLowerCase()) && i + 1 < tokens.length && tokens[i + 1] !== '') return true;
-    // rv7 N4: an inline eval names its code only when the code is non-empty (--eval= runs nothing).
-    if ((t.startsWith('--eval=') && t.length > '--eval='.length) || (t.startsWith('--print=') && t.length > '--print='.length)) return true;
+    // 36t F-1: an eval flag decides the verdict. The interpreter runs its code and takes every later word as argv, never a script: non-empty
+    // code names code; empty code (or none) runs nothing, so a script after it is argv and names no script.
+    if (evalFlags.includes(t.toLowerCase())) return i + 1 < tokens.length && tokens[i + 1] !== '';
+    // rv7 N4: an inline eval decides the same way; its code is the text after '='.
+    if (t.startsWith('--eval=') || t.startsWith('--print=')) return t.slice(t.indexOf('=') + 1) !== '';
   }
   return false;
 }

@@ -156,12 +156,13 @@ test('36t cr-2 / cr-3: a non-list matcher hooks and a non-string exec arg are fi
   assert.deepEqual(passed, [], `a wrong-typed value passed silently:\n  ${passed.join('\n  ')}`);
 });
 
-// 36t item 2 control: a value flag then a real script passes, and an empty -e still names no script (it is bare, so it is found).
-test('36t item 2 control: a value-taking flag before a real script passes, and "-e" with empty code is still bare', () => {
+// 36t item 2 control: a value flag then a real script passes. 36t F-1: an empty -e runs nothing and takes every later word as argv, so a script after it
+// names no script and the command is found.
+test('36t item 2 control: a value-taking flag before a real script passes, and an empty -e makes the script after it argv (found)', () => {
   assert.equal(HC.bareCommands(agDoc('node --title dev hooks/x.js')).length, 0);
   assert.equal(HC.bareCommands(agDoc('node -C dev hooks/x.js')).length, 0);
   assert.equal(HC.bareCommands(agDoc('node --env-file .env hooks/x.js')).length, 0);
-  assert.equal(HC.bareCommands(agDoc('node -e "" hooks/x.js')).length, 0, 'an empty -e with a script after it passes');
+  assert.equal(HC.bareCommands(agDoc('node -e "" hooks/x.js')).length, 1, 'an empty -e runs nothing, so the script after it is argv: found');
   assert.equal(HC.bareCommands(agDoc('node -e ""')).length, 1, 'an empty -e with no script is bare');
 });
 
