@@ -57,6 +57,34 @@ function maskCode(text) {
   return out.join('');
 }
 
+// Blank out comments only, keeping string contents and every newline, so the arguments are sliced from text that holds no comment (36t item 1:
+// a comment inside the flags argument must not change which flags are read).
+function blankComments(text) {
+  const out = text.split('');
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '/' && text[i + 1] === '/') {
+      const e = text.indexOf('\n', i);
+      const end = e < 0 ? text.length : e;
+      for (let k = i; k < end; k++) out[k] = ' ';
+      i = end;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const e = text.indexOf('*/', i + 2);
+      const end = e < 0 ? text.length : e + 2;
+      for (let k = i; k < end; k++) if (out[k] !== '\n') out[k] = ' ';
+      i = end;
+    } else if (c === "'" || c === '"' || c === '`') {
+      let k = i + 1;
+      while (k < text.length && text[k] !== c) k += text[k] === '\\' ? 2 : 1;
+      i = k + 1;
+    } else {
+      i++;
+    }
+  }
+  return out.join('');
+}
+
 // The top-level arguments of the call whose '(' sits at index open, read from the raw text; null when the brackets never balance.
 function argsAt(masked, raw, open) {
   const args = [];
@@ -86,18 +114,22 @@ function isBlockingReadOpen(args) {
   if (args.length <= 1) return args.length === 1;
   const flags = args[1];
   if (/^['"`]r/.test(flags)) return true;
-  if (/^(undefined|null)$/.test(flags)) return true; // T-35a-rv3-1: Node reads these as the default flags, O_RDONLY
+  // T-35a-rv3-1 and T-36t-cr-4: Node reads these as the default flags, O_RDONLY. Parentheses around them do not change the value.
+  let bare = flags.trim();
+  while (/^\(.*\)$/s.test(bare)) bare = bare.slice(1, -1).trim();
+  if (/^(undefined|null|void\s+0)$/.test(bare)) return true;
   if (/O_NONBLOCK|O_WRONLY/.test(flags)) return false;
   return /O_RDONLY/.test(flags);
 }
 
 export function openReadHits(text) {
-  const masked = maskCode(text);
+  const code = blankComments(text);
+  const masked = maskCode(code);
   const hits = [];
   const re = new RegExp(OPEN_CALL_TOKEN.source, 'g');
   let m;
   while ((m = re.exec(masked)) !== null) {
-    if (!isBlockingReadOpen(argsAt(masked, text, m.index + m[0].length - 1))) continue;
+    if (!isBlockingReadOpen(argsAt(masked, code, m.index + m[0].length - 1))) continue;
     const line = text.slice(0, m.index).split('\n').length;
     hits.push({ line, text: text.split('\n')[line - 1].trim() });
   }
@@ -131,6 +163,24 @@ test('35a rv3-1: a read open whose flags argument is the literal undefined or nu
   assert.equal(openReadHits('const fd = fs.openSync(p, undefined, 0o600);').length, 1, 'fs.openSync(p, undefined, mode) reads as O_RDONLY: a hit');
   assert.equal(openReadHits('const fd = fs.openSync(p, null);').length, 1, 'fs.openSync(p, null) reads as O_RDONLY: a hit');
   assert.equal(openReadHits("const fd = fs.openSync(p, undefined, 0o600); // fs.openSync(p, 'r')").length, 1, 'the comment does not hide the call');
+});
+
+// T-35a-rv3-1, the comment-in-flags half (36t item 1): a comment inside the argument list does not change what the flags are. The flags are read
+// with comments blanked, so a comment that names O_NONBLOCK is not the fix, and a comment that names r or O_RDONLY is not the flag.
+test('36t item 1 (T-35a-rv3-1): a comment inside the flags argument does not hide a blocking read open', () => {
+  assert.equal(openReadHits("const fd = fs.openSync(p, /* x */ 'r');").length, 1, 'a comment before the r flag: still a read open');
+  assert.equal(openReadHits('const fd = fs.openSync(p, fs.constants.O_RDONLY /* O_NONBLOCK */);').length, 1, 'O_NONBLOCK named only in a comment is not the fix');
+  assert.equal(openReadHits('const fd = fs.openSync(p, null /* x */);').length, 1, 'null with a trailing comment: the default flags, a hit');
+  assert.equal(openReadHits('const fd = fs.openSync(p, undefined /* default */);').length, 1, 'undefined with a trailing comment: the default flags, a hit');
+  assert.equal(openReadHits("const fd = fs.openSync(p, 'wx' /* r */);").length, 0, 'a write flag whose comment says r is still a write');
+  assert.equal(openReadHits('const fd = fs.openSync(p, fs.constants.O_WRONLY /* O_RDONLY */);').length, 0, 'a write-only flag whose comment names O_RDONLY is a write');
+});
+
+// T-36t-cr-4: void 0 and a parenthesised undefined or null read as the default flags (O_RDONLY), so each is a blocking read open.
+test('36t item 1 (T-36t-cr-4): void 0 and a parenthesised undefined or null are the default flags, a blocking read open', () => {
+  assert.equal(openReadHits('const fd = fs.openSync(p, void 0);').length, 1, 'void 0 evaluates to undefined: a hit');
+  assert.equal(openReadHits('const fd = fs.openSync(p, (undefined));').length, 1, 'a parenthesised undefined: a hit');
+  assert.equal(openReadHits('const fd = fs.openSync(p, (null));').length, 1, 'a parenthesised null: a hit');
 });
 
 test('35a: no tracked source reader opens a config by name with a blocking read open (O_NONBLOCK names the fix)', () => {
