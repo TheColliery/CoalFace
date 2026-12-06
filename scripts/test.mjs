@@ -63,6 +63,8 @@ const TESTS = [
   'scripts/skill-example.test.mjs',
   'scripts/skill-offstate-first.test.mjs',
   'scripts/notice-escape.test.mjs',
+  // 36t item 3 (T-35a-1): the SessionStart conductor spawned from a folder named with a line feed or a line separator (LF arm skipped on Windows).
+  'scripts/conductor-spawn-posix.test.mjs',
   'scripts/security-doc.test.mjs',
   'scripts/build-plugin.test.mjs',
   'scripts/verify.test.mjs',
