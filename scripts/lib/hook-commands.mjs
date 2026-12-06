@@ -51,8 +51,14 @@ export function shellSplit(cmd) {
 const baseLower = (p) => String(p).split(/[\\/]/).pop().toLowerCase();
 
 // A token list names a script when a word after the interpreter is not a flag, or is the code an eval flag takes. Flags alone name nothing.
-// rv7 N2: a value-taking flag's next word is its value, never a script.
-const VALUE_FLAGS = ['-r', '--require', '--import', '--loader'];
+// rv7 N2: a value-taking flag's next word is its value, never a script. 36t item 2 (T-36a-rv3-1): the list is every Node 24 flag that node --help
+// prints with a required "=..." value (read 2026-12-06 on node 24, the box's own; a bracketed "[=...]" value is optional and takes no next word).
+// PARTIAL for other Node lines: a flag a later Node adds with a separate value is not in it until this list is re-read from that node --help.
+const VALUE_FLAGS = [
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--title', '--input-type', '--env-file',
+  '--env-file-if-exists', '--disable-warning', '--diagnostic-dir', '--openssl-config', '--redirect-warnings', '--report-filename',
+  '--secure-heap', '--secure-heap-min', '--unhandled-rejections', '--watch-path', '--max-http-header-size',
+];
 function namesScript(tokens) {
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];

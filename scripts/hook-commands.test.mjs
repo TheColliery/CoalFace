@@ -110,6 +110,29 @@ test('rv7 N2 control: a value flag then a real script still names a script and p
   assert.equal(HC.bareCommands(claudeDoc({ command: 'node', args: ['--require', 'x.js', 'hooks/x.js'] })).length, 0);
 });
 
+// T-36a-rv3-1 (36t item 2): every Node flag that takes a separate value consumes that value, so the value never names a script. The list is the
+// one Node 24 prints with "=..." in node --help; a flag missing from it reads its value as a script and passes a bare interpreter.
+test('36t item 2 (T-36a-rv3-1): a value-taking flag with no script after it is a bare interpreter, in both shapes', () => {
+  const cases = [
+    { label: 'ag: "node --title dev" (value is not a script)', doc: agDoc('node --title dev') },
+    { label: 'ag: "node -C dev" (condition value is not a script)', doc: agDoc('node -C dev') },
+    { label: 'ag: "node --input-type module" (value is not a script)', doc: agDoc('node --input-type module') },
+    { label: 'ag: "node --env-file .env" (value is not a script)', doc: agDoc('node --env-file .env') },
+    { label: 'claude: "node" with args ["--title", "dev"]', doc: claudeDoc({ command: 'node', args: ['--title', 'dev'] }) },
+  ];
+  const missed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
+  assert.deepEqual(missed, [], `a value-taking flag passed as naming a script:\n  ${missed.join('\n  ')}`);
+});
+
+// 36t item 2 control: a value flag then a real script passes, and an empty -e still names no script (it is bare, so it is found).
+test('36t item 2 control: a value-taking flag before a real script passes, and "-e" with empty code is still bare', () => {
+  assert.equal(HC.bareCommands(agDoc('node --title dev hooks/x.js')).length, 0);
+  assert.equal(HC.bareCommands(agDoc('node -C dev hooks/x.js')).length, 0);
+  assert.equal(HC.bareCommands(agDoc('node --env-file .env hooks/x.js')).length, 0);
+  assert.equal(HC.bareCommands(agDoc('node -e "" hooks/x.js')).length, 0, 'an empty -e with a script after it passes');
+  assert.equal(HC.bareCommands(agDoc('node -e ""')).length, 1, 'an empty -e with no script is bare');
+});
+
 // rv7 N4: an eval flag with EMPTY inline code (--eval=, --print=) runs nothing, so it names no script.
 test('rv7 N4: an empty inline eval (--eval=, --print=) names no script and is found, in both shapes', () => {
   const cases = [
