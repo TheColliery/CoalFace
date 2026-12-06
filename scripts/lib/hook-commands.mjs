@@ -83,13 +83,16 @@ function claudeFindings(doc) {
   for (const [event, matchers] of Object.entries(doc.hooks)) {
     if (!Array.isArray(matchers)) { out.push(finding('claude', event, String(matchers))); continue; }
     for (const m of matchers) {
-      const hooks = Array.isArray(m && m.hooks) ? m.hooks : [];
-      for (const h of hooks) {
+      // 36t cr-2: a matcher whose hooks is not a list is a wrong-typed value, a finding, never an empty list read as no hooks.
+      if (!m || typeof m !== 'object' || !Array.isArray(m.hooks)) { out.push(finding('claude', event, JSON.stringify(m && m.hooks))); continue; }
+      for (const h of m.hooks) {
         const cmd = h && h.command;
         if (typeof cmd !== 'string') { out.push(finding('claude', event, cmd)); continue; }
         // rv7 N1: with an args array this is the exec form, where command is ONE executable path (a spaced path is not split).
         const execForm = Array.isArray(h.args);
-        const args = execForm ? h.args.filter((a) => typeof a === 'string') : [];
+        // 36t cr-3: a non-string exec arg is a wrong-typed value, a finding; dropping it would let the words after it decide the verdict.
+        if (execForm && h.args.some((a) => typeof a !== 'string')) { out.push(finding('claude', event, cmd)); continue; }
+        const args = execForm ? h.args : [];
         const tokens = execForm ? [cmd, ...args] : shellSplit(cmd);
         if (isBare(tokens)) out.push(finding('claude', event, cmd));
       }
@@ -190,12 +193,12 @@ export function spawnProblems(entry, pluginRoot, sandboxRoot) {
     if (r.stderr !== '') problems.push(`stderr ${JSON.stringify(r.stderr)}`);
     const out = (r.stdout || '').trim();
     if (out !== '') {
-      let obj = null;
-      try { obj = JSON.parse(out); } catch { problems.push(`stdout is not one JSON object: ${JSON.stringify(out.slice(0, 200))}`); }
-      if (obj) {
-        if (JSON.stringify(Object.keys(obj)) !== '["injectSteps"]') problems.push('the sanctioned output is injectSteps and nothing else');
-        else if (typeof obj.injectSteps[0].ephemeralMessage !== 'string') problems.push('injectSteps[0].ephemeralMessage must be a string');
-      }
+      let obj;
+      try { obj = JSON.parse(out); } catch { obj = undefined; }
+      // 36t cr-8: null, 0 and false parse but are not objects; they are named, never skipped as falsy.
+      if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) problems.push(`stdout is not one JSON object: ${JSON.stringify(out.slice(0, 200))}`);
+      else if (JSON.stringify(Object.keys(obj)) !== '["injectSteps"]') problems.push('the sanctioned output is injectSteps and nothing else');
+      else if (typeof obj.injectSteps[0].ephemeralMessage !== 'string') problems.push('injectSteps[0].ephemeralMessage must be a string');
     }
   }
   const coalface = path.join(sandboxRoot, 'coalface');

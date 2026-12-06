@@ -124,6 +124,30 @@ test('36t item 2 (T-36a-rv3-1): a value-taking flag with no script after it is a
   assert.deepEqual(missed, [], `a value-taking flag passed as naming a script:\n  ${missed.join('\n  ')}`);
 });
 
+// 36t T-36t-cr-8: a sanctioned stdout that parses to a non-object (null, 0, false) is a problem, never a pass. A stand-in entry prints it through the
+// same spawn the real PreInvocation check uses; the state leg may add its own problem, which this test does not judge.
+test('36t cr-8: a stdout that parses to null, 0 or false is named as not one JSON object', (t) => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'cr8-'));
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const emit = (text) => ({ event: 'PreInvocation', command: `node -e "process.stdout.write('${text}')"` });
+  const missed = ['null', '0', 'false'].filter((text) => {
+    const problems = HC.spawnProblems(emit(text), sandbox, path.join(sandbox, text));
+    return !problems.some((p) => p.startsWith('stdout is not one JSON object'));
+  });
+  assert.deepEqual(missed, [], `a non-object stdout passed without a problem: ${missed.join(', ')}`);
+});
+
+// 36t T-36t-cr-2 and T-36t-cr-3: a value of the wrong type is a finding, never a silent pass. A matcher whose hooks is not a list, and an exec-form
+// args list holding a non-string, are both judged as wrong-typed, so each is one finding.
+test('36t cr-2 / cr-3: a non-list matcher hooks and a non-string exec arg are findings, never a pass', () => {
+  const cases = [
+    { label: 'claude: matcher hooks is a string (not a list)', doc: { hooks: { SessionStart: [{ hooks: 'node hooks/x.js' }] } } },
+    { label: 'claude: exec args holds a number before the script', doc: claudeDoc({ command: 'node', args: [42, 'hooks/x.js'] }) },
+  ];
+  const passed = cases.filter((c) => HC.bareCommands(c.doc).length === 0).map((c) => c.label);
+  assert.deepEqual(passed, [], `a wrong-typed value passed silently:\n  ${passed.join('\n  ')}`);
+});
+
 // 36t item 2 control: a value flag then a real script passes, and an empty -e still names no script (it is bare, so it is found).
 test('36t item 2 control: a value-taking flag before a real script passes, and "-e" with empty code is still bare', () => {
   assert.equal(HC.bareCommands(agDoc('node --title dev hooks/x.js')).length, 0);
