@@ -124,6 +124,14 @@ test('36t item 2 (T-36a-rv3-1): a value-taking flag with no script after it is a
   assert.deepEqual(missed, [], `a value-taking flag passed as naming a script:\n  ${missed.join('\n  ')}`);
 });
 
+// 36t T-36t-cr-7: an eval flag belongs to the interpreter that defines it. bash's -e is errexit, not an eval, so "bash -e -s" names no script and
+// reads its program from stdin: a bare interpreter, found. node's -e takes code, so "node -e 1" still names code and passes.
+test('36t cr-7: an eval flag of another interpreter is not an eval, so "bash -e -s" is bare, in the ag shape', () => {
+  assert.equal(HC.bareCommands(agDoc('bash -e -s')).length, 1, '"bash -e -s" reads stdin with no script: found');
+  assert.equal(HC.bareCommands(agDoc('node -e "1"')).length, 0, 'node -e with code still passes');
+  assert.equal(HC.bareCommands(agDoc('python -c "print(1)"')).length, 0, 'python -c with code still passes');
+});
+
 // 36t T-36t-cr-8: a sanctioned stdout that parses to a non-object (null, 0, false) is a problem, never a pass. A stand-in entry prints it through the
 // same spawn the real PreInvocation check uses; the state leg may add its own problem, which this test does not judge.
 test('36t cr-8: a stdout that parses to null, 0 or false is named as not one JSON object', (t) => {

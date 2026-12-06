@@ -18,7 +18,13 @@ export const BARE_INTERPRETERS = [
   'node', 'node.exe', 'bash', 'bash.exe', 'sh', 'sh.exe', 'python', 'python.exe', 'python3', 'python3.exe',
   'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
 ];
-const EVAL_FLAGS = ['-e', '--eval', '-p', '--print'];
+// 36t cr-7: an eval flag belongs to the interpreter that defines it. bash's -e is errexit, so it is not an eval for bash or sh.
+const EVAL_FLAGS_BY_INTERPRETER = {
+  node: ['-e', '--eval', '-p', '--print'],
+  python: ['-c'], python3: ['-c'],
+  bash: ['-c'], sh: ['-c'],
+  pwsh: ['-c', '-command'], powershell: ['-c', '-command'],
+};
 
 // A command string split as a POSIX shell would split it for an argv array: whitespace separates tokens, single and double quotes
 // group (no escapes: the house's command strings use none). Throws on an unterminated quote.
@@ -60,12 +66,13 @@ const VALUE_FLAGS = [
   '--secure-heap', '--secure-heap-min', '--unhandled-rejections', '--watch-path', '--max-http-header-size',
 ];
 function namesScript(tokens) {
+  const evalFlags = EVAL_FLAGS_BY_INTERPRETER[baseLower(tokens[0]).replace(/\.exe$/, '')] || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
     if (t === '') continue;
     if (!t.startsWith('-')) return true;
     if (VALUE_FLAGS.includes(t)) { i++; continue; }
-    if (EVAL_FLAGS.includes(t) && i + 1 < tokens.length && tokens[i + 1] !== '') return true;
+    if (evalFlags.includes(t.toLowerCase()) && i + 1 < tokens.length && tokens[i + 1] !== '') return true;
     // rv7 N4: an inline eval names its code only when the code is non-empty (--eval= runs nothing).
     if ((t.startsWith('--eval=') && t.length > '--eval='.length) || (t.startsWith('--print=') && t.length > '--print='.length)) return true;
   }
