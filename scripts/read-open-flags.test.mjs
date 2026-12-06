@@ -117,7 +117,7 @@ function isBlockingReadOpen(args) {
   // T-35a-rv3-1 and T-36t-cr-4: Node reads these as the default flags, O_RDONLY. Parentheses around them do not change the value.
   let bare = flags.trim();
   while (/^\(.*\)$/s.test(bare)) bare = bare.slice(1, -1).trim();
-  if (/^(undefined|null|void\s+0)$/.test(bare)) return true;
+  if (/^(undefined|null|void\s*\(?\s*0\s*\)?)$/.test(bare)) return true; // 36t F-4: void 0, void (0) and void(0) are the same value
   if (/O_NONBLOCK|O_WRONLY/.test(flags)) return false;
   return /O_RDONLY/.test(flags);
 }
@@ -179,6 +179,9 @@ test('36t item 1 (T-35a-rv3-1): a comment inside the flags argument does not hid
 // T-36t-cr-4: void 0 and a parenthesised undefined or null read as the default flags (O_RDONLY), so each is a blocking read open.
 test('36t item 1 (T-36t-cr-4): void 0 and a parenthesised undefined or null are the default flags, a blocking read open', () => {
   assert.equal(openReadHits('const fd = fs.openSync(p, void 0);').length, 1, 'void 0 evaluates to undefined: a hit');
+  // 36t F-4: the same value with the spacing that the parenthesised form allows.
+  assert.equal(openReadHits('const fd = fs.openSync(p, void (0));').length, 1, 'void (0) evaluates to undefined: a hit');
+  assert.equal(openReadHits('const fd = fs.openSync(p, void(0));').length, 1, 'void(0) evaluates to undefined: a hit');
   assert.equal(openReadHits('const fd = fs.openSync(p, (undefined));').length, 1, 'a parenthesised undefined: a hit');
   assert.equal(openReadHits('const fd = fs.openSync(p, (null));').length, 1, 'a parenthesised null: a hit');
 });
