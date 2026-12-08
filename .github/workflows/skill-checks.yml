@@ -29,7 +29,7 @@ concurrency:
 jobs:
   skills:
     # The version comment is read by Dependabot and by scripts/skill-evaluator-pin.mjs. The pin moves with --move <version>, which writes both lines from one release.
-    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@f7fcd35d79d0506fadbd79f2b3ff384c98bd10f3 # v1.2.1
+    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@1b2782b7f5acfac434f92b5790c9dd9ec3049b16 # v1.3.1
     with:
       image: ghcr.io/nvidia/skillevaluator-tier1@sha256:459f7ab610d3c8a5afff5a3a602ae432fb5644e65a7e3c9a9ca9f89cff723399
       paths: skills
