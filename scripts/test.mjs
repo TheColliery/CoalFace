@@ -29,6 +29,8 @@ const TESTS = [
   'scripts/agy-validate.test.mjs',
   // 29ch: the admission thresholds come from the config itself (the engine), and no shipped line hands a value to a shell.
   'scripts/admission.test.mjs',
+  // 44c cd2 (rv2 F-1): the engine answers its own caller's flags and spawns the reader only from parsed values.
+  'scripts/admission-argv.test.mjs',
   'scripts/shell-slot-class.test.mjs',
   'scripts/lib/hooks.test.mjs',
   'scripts/lib/desc-cap.test.mjs',

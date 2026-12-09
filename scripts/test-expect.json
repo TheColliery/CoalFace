@@ -7,6 +7,7 @@
   "scripts/lib/jsonc-linear.test.mjs": 5,
   "scripts/agy-validate.test.mjs": 3,
   "scripts/admission.test.mjs": 22,
+  "scripts/admission-argv.test.mjs": 14,
   "scripts/shell-slot-class.test.mjs": 2,
   "scripts/lib/hooks.test.mjs": 108,
   "scripts/lib/desc-cap.test.mjs": 7,

@@ -157,19 +157,58 @@ export function readThresholds({ cwd = process.cwd(), home = os.homedir() } = {}
   return { ...thresholdsFrom({ globalCfg, projectCfg }), file: hit.file };
 }
 
+const USAGE_LINE = 'usage: node admission.mjs [--running N] [--json]\n';
+
+// The reader's integer rule and range, copied from machine-reading.mjs intIn and parseArgs (its lines 140-159): an integer
+// string, in range. Kept here because the reader does not export it, and the reader's own range is the one that binds.
+function intIn(raw, min, max) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return n >= min && n <= max ? n : null;
+}
+
+// The caller's argv is answered against THIS engine's own allow-list (--running N, --json, -h/--help; the reader's usage offers
+// --cpu-max and --mem-min, which the engine refuses). A refusal is { error, usage } with no args, so nothing is spawned.
+// The reader's argv is built ONLY from parsed values, never by spreading the caller's list. `usage` says whether the engine's
+// usage line follows the error: the --cpu-max / --mem-min refusal keeps its one-line message.
+export function readerArgs(argv, t) {
+  const seen = new Set();
+  let running = null;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-h' || a === '--help') return { help: true };
+    if (seen.has(a)) return { error: `${a} given twice; give it once`, usage: true };
+    seen.add(a);
+    if (a === '--json') json = true;
+    else if (a === '--running') {
+      const n = intIn(argv[++i], 0, 1000000);
+      if (n === null) return { error: '--running needs an integer 0-1000000', usage: true };
+      running = n;
+    } else if (a === '--cpu-max' || a === '--mem-min') {
+      // The thresholds are the engine's to pass, never the caller's: a caller that tries to set them is a usage error.
+      return { error: '--cpu-max and --mem-min come from the config, not the command line (read it: references/admission-control.md)', usage: false };
+    } else return { error: `unknown argument: ${a}`, usage: true };
+  }
+  const args = [READER, '--cpu-max', String(t.cpuMaxPct), '--mem-min', String(t.memMinPct)];
+  if (running !== null) args.push('--running', String(running));
+  if (json) args.push('--json');
+  return { args };
+}
+
 function main(argv) {
-  if (argv.includes('--help') || argv.includes('-h')) {
+  const t = readThresholds();
+  const parsed = readerArgs(argv, t);
+  if (parsed.help) {
     process.stdout.write('admission: reads the two thresholds from the config, then reads the machine now.\nusage: node admission.mjs [--running N] [--json]\n  Exit 0 = BREATHE, 1 = WAIT, 2 = could not read, 64 = usage error.\n');
     return;
   }
-  // The thresholds are the engine's to pass, never the caller's: a caller that tries to set them is a usage error.
-  if (argv.some((a) => a === '--cpu-max' || a === '--mem-min')) {
-    process.stderr.write('admission: --cpu-max and --mem-min come from the config, not the command line (read it: references/admission-control.md)\n');
+  if (parsed.error) {
+    process.stderr.write(`admission: ${parsed.error}\n${parsed.usage ? USAGE_LINE : ''}`);
     process.exitCode = EXIT_USAGE;
     return;
   }
-  const t = readThresholds();
-  const r = spawnSync(process.execPath, [READER, '--cpu-max', String(t.cpuMaxPct), '--mem-min', String(t.memMinPct), ...argv], {
+  const r = spawnSync(process.execPath, parsed.args, {
     encoding: 'utf8', timeout: READER_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (r.error || r.status === null) {
