@@ -4,6 +4,15 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.15.23] - 2026-12-10
+
+Admission answers its own flags; the reader is spawned only from parsed values
+
+### Fixed
+- **`admission.mjs` answers its own flags.** An unknown flag went through to the reader, so a mistyped flag printed the reader's usage, which offers `--cpu-max` and `--mem-min` that the engine refuses. The engine now accepts only `--running N`, `--json` and `-h`/`--help`; anything else, a repeated flag, an `=` form or a `--running` outside 0-1000000 gets the engine's own error and usage line and exit 64, before any reading. The reader's argv is built only from parsed values. — test: `scripts/admission-argv.test.mjs`
+- **Correction to 0.15.22:** the conductor does not print nothing when `coalfaceMode` is `off`. It adds no directive then (`hooks/coalface-conductor.js:533-534`), but the self-update nudge still prints when `updateMode` is not `off` (`:506`, `:536-539`), and the config notices still print (`README.md:177`).
+- **Docket from 0.15.18:** its tagged commit `e957bdf` carried a test whose pattern failed the gate; the shipped code was unaffected (fixed in `f4fa690`).
+
 ## [0.15.22] - 2026-12-05
 
 Manual route reads config first; notices escape controls
