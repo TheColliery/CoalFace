@@ -24,6 +24,7 @@
   "scripts/secret-scan.test.mjs": 107,
   "scripts/secret-gate.test.mjs": 88,
   "scripts/skill-evaluator-pin.test.mjs": 46,
+  "scripts/dependabot-pin-ignore.test.mjs": 2,
   "scripts/read-open-flags.test.mjs": 5,
   "scripts/hook-commands.test.mjs": 23,
   "scripts/skill-example.test.mjs": 5,

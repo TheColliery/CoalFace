@@ -16,6 +16,11 @@ updates:
     # a "participating" event, delivered at any watch level). Human still merges.
     assignees:
       - HetCreep
+    # The mover script owns this pin. Dependabot moves the uses: ref of the SkillEvaluator reusable workflow but cannot move the paired
+    # image digest, so its bump PR fails scripts/skill-evaluator-pin.mjs. NAMED DIVERGENCE from the canon's dependabot.yml until the CW-108
+    # canon batch carries this ignore.
+    ignore:
+      - dependency-name: "NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml"
     # ONE weekly PR for every action bump, whatever its size. Two PRs that touch the same
     # workflow file race: the first merges, the second is then behind main and GitHub
     # refuses its auto-merge (GITHUB_TOKEN may not write workflow content outside its own

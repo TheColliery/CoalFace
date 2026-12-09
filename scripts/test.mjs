@@ -56,6 +56,8 @@ const TESTS = [
   'scripts/secret-gate.test.mjs',
   // 29il: the SkillEvaluator pin check (the caller's uses: commit and image digest against the release it names); a room tool, not canon.
   'scripts/skill-evaluator-pin.test.mjs',
+  // 44c cd1: the github-actions entry of .github/dependabot.yml ignores the SkillEvaluator workflow; the pin mover owns that pin.
+  'scripts/dependabot-pin-ignore.test.mjs',
   'scripts/skill-houseid.test.mjs',
   'scripts/read-open-flags.test.mjs',
   // 35a cd4: no hooks.json names a bare interpreter with no script, and each Antigravity entry starts as Antigravity starts it.
