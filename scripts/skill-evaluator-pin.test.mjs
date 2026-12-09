@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkPin } from './skill-evaluator-pin.mjs';
+import { checkPin, pinPairShape } from './skill-evaluator-pin.mjs';
 // 29qo: the mover's exports are read through the namespace, so each leg fails on its own until the mode exists.
 import * as pin from './skill-evaluator-pin.mjs';
 
@@ -163,9 +163,31 @@ test('the image line still passes with a trailing comment, a tab before it, CRLF
     assert.equal(r.ok, true, `tail ${JSON.stringify(tail)} failed: ${JSON.stringify(r.problems)}`);
   }
   const real = fs.readFileSync(path.join(HERE, '..', '.github', 'workflows', 'skill-checks.yml'), 'utf8');
-  // The real workflow is checked against the release it pins now (v1.2.1, the 36m move), not the v1.0.1 fixtures it pinned before.
-  const r = checkPin({ workflowText: real, tagCommit: TAG_121, bundleText: bundleYaml({ sha: WORKFLOW_121, digest: DIGEST_121 }) });
-  assert.equal(r.ok, true, `real workflow failed: ${JSON.stringify(r.problems)}`);
+  // 45c2: the real file asks only for the pin pair's SHAPE. Whether the pair matches its release is the network check's job (the bare check and the skill-pin CI job), not this test's.
+  const shape = pinPairShape(real);
+  assert.equal(shape.ok, true, `real workflow pin pair is malformed: ${JSON.stringify(shape.problems)}`);
+});
+
+// 45c2: one bad input per refusal of pinPairShape, and the good pair as its control.
+test('pinPairShape passes one well-formed pin pair and refuses each malformed shape, each by name', () => {
+  const uses = (ref, comment = `# v1.4.0`) => `    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@${ref} ${comment}\n`;
+  const image = (digest) => `      image: ghcr.io/nvidia/skillevaluator-tier1@sha256:${digest}\n`;
+  const SHA40 = '38ff45ea3e78c87f7f55db996a69ad239ee9cc88';
+  const DIGEST64 = '8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674';
+  const good = uses(SHA40) + image(DIGEST64);
+  assert.deepEqual(pinPairShape(good), { ok: true, problems: [] }, 'control: a well-formed pair passes');
+  const cases = [
+    ['no uses line', image(DIGEST64), /0 uses: line/],
+    ['two uses lines', uses(SHA40) + uses(SHA40), /2 uses: line/],
+    ['a 39-hex ref', uses(SHA40.slice(1)) + image(DIGEST64), /not a 40-hex commit/],
+    ['no version comment', uses(SHA40, '') + image(DIGEST64), /no "# vX.Y.Z" version comment/],
+    ['a 63-hex digest', uses(SHA40) + image(DIGEST64.slice(1)), /0 image: line/],
+  ];
+  for (const [name, text, expected] of cases) {
+    const r = pinPairShape(text);
+    assert.equal(r.ok, false, `${name} passed`);
+    assert.match(r.problems.join('\n'), expected, `${name}: ${JSON.stringify(r.problems)}`);
+  }
 });
 
 // 29jk (E1 t350 #1, the reviewer's 29jf LOW-2): in YAML a `#` with no whitespace before it is part of the value, not a comment, but USES_RE and IMAGE_RE read it as one, so a value that is not the pinned one passed.

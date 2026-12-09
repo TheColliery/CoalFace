@@ -29,9 +29,9 @@ concurrency:
 jobs:
   skills:
     # The version comment is read by Dependabot and by scripts/skill-evaluator-pin.mjs. The pin moves with --move <version>, which writes both lines from one release.
-    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@f7fcd35d79d0506fadbd79f2b3ff384c98bd10f3 # v1.2.1
+    uses: NVIDIA/SkillEvaluator/.github/workflows/evaluate-skills.yml@38ff45ea3e78c87f7f55db996a69ad239ee9cc88 # v1.4.0
     with:
-      image: ghcr.io/nvidia/skillevaluator-tier1@sha256:459f7ab610d3c8a5afff5a3a602ae432fb5644e65a7e3c9a9ca9f89cff723399
+      image: ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674
       paths: skills
       min-score: 70
       # Enable only after the reviewed baseline manifest reaches the target branch.

@@ -61,6 +61,22 @@ function parseBundle(text) {
   return { sha: parseUses(text).sha, digest: digest && DIGEST_RE.test(digest[1]) ? digest[1] : null };
 }
 
+// 45c2: the SHAPE of a caller's pin pair, by the same grammar as checkPin (USES_LINE_G, IMAGE_LINE_G, SHA_RE, VERSION_COMMENT_RE).
+// It asks nothing of the network: whether the pair matches the release it names is the bare check's and the skill-pin job's.
+export function pinPairShape(text) {
+  const problems = [];
+  const uses = [...text.matchAll(USES_LINE_G)];
+  const images = [...text.matchAll(IMAGE_LINE_G)];
+  if (uses.length !== 1) problems.push(`the caller has ${uses.length} uses: line(s) for evaluate-skills.yml; exactly one is needed`);
+  else {
+    const [, , token, tail] = uses[0];
+    if (!SHA_RE.test(token)) problems.push('the uses: ref is not a 40-hex commit');
+    if (!VERSION_COMMENT_RE.test(tail)) problems.push('the uses: line has no "# vX.Y.Z" version comment');
+  }
+  if (images.length !== 1) problems.push(`the caller has ${images.length} image: line(s) for the tier-1 image; exactly one is needed`);
+  return { ok: problems.length === 0, problems };
+}
+
 // Pure check. Returns { ok, problems }: ok only when every problem list is empty.
 export function checkPin({ workflowText, tagCommit, bundleText }) {
   const problems = [];
