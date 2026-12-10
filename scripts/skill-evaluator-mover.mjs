@@ -212,7 +212,8 @@ export function evidenceRows(summary, reports) {
     for (const result of report.results) {
       if (!result || typeof result !== 'object' || !Array.isArray(result.findings) || !Array.isArray(result.incomplete_scans)) return null;
       const validator = result.validator;
-      if (result.skipped !== true) validators.push(validator);
+      // 47c bounce F-2: a validator is kept per skill, so a second skill's validator of the same name is a row of its own.
+      if (result.skipped !== true) validators.push(`${name}|${validator}`);
       if (result.status !== 'passed') rows.push(['status', name, validator, result.status].join('|'));
       for (const scanner of result.incomplete_scans) rows.push(['incomplete', name, validator, scanner].join('|'));
       for (const f of result.findings) {
@@ -221,6 +222,7 @@ export function evidenceRows(summary, reports) {
       }
       const completeness = result.skillspector_completeness;
       if (completeness === undefined) continue;
+      validators.push(`completeness|${name}|${validator}`); // F-2: the block itself is a thing that must not vanish unread
       if (!completeness || typeof completeness !== 'object' || !Array.isArray(completeness.records) || completeness.omitted_records !== 0) return null;
       for (const record of completeness.records) {
         if (!record || typeof record !== 'object' || record.omitted_exceptions !== 0) return null;
@@ -328,13 +330,17 @@ export async function gatherFacts({
   };
 
   // The required checks: every context the default branch's ruleset names. None is an empty list, which decideMerge refuses.
-  const rules = await api('GET', `/repos/${repo}/rules/branches/main`);
-  if (!Array.isArray(rules)) throw new Error('the branch rules did not answer a list');
+  // 47c bounce F-3: every page of the rules is read, and a rule or a context that cannot be read is a failed read, never a dropped name.
+  const rules = await listPages(api, `/repos/${repo}/rules/branches/main`);
   const requiredChecks = [];
   for (const rule of rules) {
-    const contexts = rule && rule.type === 'required_status_checks' && rule.parameters ? rule.parameters.required_status_checks : null;
-    if (!Array.isArray(contexts)) continue;
-    for (const c of contexts) if (c && typeof c.context === 'string' && !requiredChecks.includes(c.context)) requiredChecks.push(c.context);
+    if (!rule || rule.type !== 'required_status_checks') continue;
+    const contexts = rule.parameters ? rule.parameters.required_status_checks : undefined;
+    if (!Array.isArray(contexts)) throw new Error('a required_status_checks rule has no readable list of checks (fail closed)');
+    for (const c of contexts) {
+      if (!c || typeof c.context !== 'string') throw new Error('a required check names no readable context (fail closed)');
+      if (!requiredChecks.includes(c.context)) requiredChecks.push(c.context);
+    }
   }
 
   // The check runs at the head, polled until each required name has a run and none is unfinished, or the deadline passes.
@@ -400,17 +406,22 @@ export async function gatherFacts({
   };
 
   // The two evaluations: each dispatch's run, then its evidence read whole.
-  async function side(runId, dirEnv) {
+  async function side(runId, dirEnv, expectSha) {
     if (typeof runId !== 'string' || !/^\d+$/.test(runId)) throw new Error('a run id must be digits');
     if (typeof env[dirEnv] !== 'string' || env[dirEnv] === '') throw new Error(`${dirEnv} is missing`);
     const run = await api('GET', `/repos/${repo}/actions/runs/${runId}`);
     if (!run || run.path !== WORKFLOW_PATH || run.event !== 'workflow_dispatch') throw new Error(`run ${runId} is not a skill-checks dispatch`);
+    // 47c bounce F-9: the run must have been dispatched on the commit it is judged for (the parent for the replaced pin, the head for the new one).
+    if (run.head_sha !== expectSha) throw new Error(`run ${runId}'s head_sha is not the commit it was asked about (fail closed)`);
     const bundle = readEvidence(env[dirEnv]);
     const rows = evidenceRows(bundle.summary, bundle.reports);
     if (!rows) throw new Error(`the evidence of run ${runId} cannot be read whole`);
     return { status: run.status, conclusion: run.conclusion, commit: rows.commit, image: rows.image, mode: rows.mode, rows: rows.rows, validators: rows.validators };
   }
-  const evaluation = { old: await side(env.OLD_RUN_ID, 'OLD_EVIDENCE_DIR'), new: await side(env.NEW_RUN_ID, 'NEW_EVIDENCE_DIR') };
+  const evaluation = {
+    old: await side(env.OLD_RUN_ID, 'OLD_EVIDENCE_DIR', parents[0]),
+    new: await side(env.NEW_RUN_ID, 'NEW_EVIDENCE_DIR', head),
+  };
 
   return {
     now: now(),
@@ -427,7 +438,14 @@ export async function gatherFacts({
   };
 }
 
-export async function runCli(verb, environment, io) {
+// 47c bounce F-5: a log line is one line. Every control character is escaped, so no text from a file or an answer starts a new line,
+// and a workflow command (a line that opens with ::) can only sit mid-line.
+export function oneLine(text) {
+  return String(text).replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+export async function runCli(verb, environment, sink) {
+  const io = { ...sink, log: (line) => sink.log(oneLine(line)) };
   if (verb === 'plan') {
     const r = await planLatest();
     for (const line of r.lines) io.log(line);
@@ -490,7 +508,7 @@ if (isMain) {
   runCli(process.argv[2], process.env, io)
     .then((code) => { process.exitCode = code; })
     .catch((e) => {
-      process.stdout.write(`FAIL pin mover: ${e.message}\n`);
+      process.stdout.write(`${oneLine(`FAIL pin mover: ${e.message}`)}\n`);
       process.exitCode = 1;
     });
 }

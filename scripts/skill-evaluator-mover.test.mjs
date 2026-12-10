@@ -61,7 +61,7 @@ test('a passing validator adds no status row, and a static_parse_limit exception
 });
 
 test('validators are the names of the validators that ran (a skipped one is not among them)', () => {
-  assert.deepEqual(evidenceRows(summary(), reports()).validators, ['Schema', 'Security Scan']);
+  assert.deepEqual(evidenceRows(summary(), reports()).validators, ['skills/coalface|Schema', 'skills/coalface|Security Scan', 'completeness|skills/coalface|Security Scan']);
 });
 
 test('commit, image and mode are read from the summary', () => {

@@ -16,6 +16,7 @@ const TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 256 * 1024; // 29qo: a body over this is unreadable, so it is never read to the end
 const RELEASE_LIST_BYTES = 1024 * 1024; // 47c second half: the release list of 18 releases is ~292 KB; its own bound, measured 2026-12-11
 const DAY_MS = 86400000;
+const MIN_COOLDOWN_DAYS = 7; // the law's floor: a release at least 7 days old (AGENTS.md §GitHub CARVE-OUT (2))
 const USER_AGENT = 'skill-evaluator-pin'; // a generic client name: no house identity goes to an outside service
 const SHA_RE = /^[0-9a-f]{40}$/;
 const DIGEST_RE = /^[0-9a-f]{64}$/;
@@ -231,8 +232,10 @@ function countRows(rows) {
 export function decideMerge(input) {
   const { now, cooldownDays, oldVersion, newVersion, release, bundleOk, requiredChecks, checks, evaluation, pr, expected } = input && typeof input === 'object' ? input : {};
   const reasons = [];
-  const cooldownValid = Number.isInteger(cooldownDays) && cooldownDays >= 0;
-  if (!cooldownValid) reasons.push('the cooldown is not a non-negative integer (fail closed)');
+  // 47c bounce F-4: the seven-day floor is in the machine, not only in the file that happens to carry it.
+  const cooldownValid = Number.isInteger(cooldownDays) && cooldownDays >= MIN_COOLDOWN_DAYS;
+  if (!cooldownValid) reasons.push(`the cooldown is under the ${MIN_COOLDOWN_DAYS}-day floor, or is not an integer (fail closed)`);
+  if (!Number.isFinite(now)) reasons.push('the clock is not finite (fail closed)');
   if (!release || typeof release !== 'object') {
     reasons.push('the release could not be read (fail closed)');
   } else {
