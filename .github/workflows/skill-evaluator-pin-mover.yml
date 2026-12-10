@@ -22,6 +22,8 @@ env:
 jobs:
   plan:
     name: plan
+    # A fork's copy, and a dispatch from another branch, do nothing.
+    if: github.repository_owner == 'TheColliery' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -41,8 +43,8 @@ jobs:
 
   open:
     name: open
+    # Runs whenever plan succeeded. An absent PIN_MOVER_TOKEN is loud every week, not only in a week with a release: the script checks the token first.
     needs: plan
-    if: needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -101,11 +103,12 @@ jobs:
     needs: [plan, open, evaluate]
     if: needs.evaluate.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
       actions: read
+      checks: read
     outputs:
       merge: ${{ steps.decide.outputs.merge }}
     steps:
@@ -117,10 +120,27 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+      # The evidence is downloaded by gh, here, and read by the script from disk: a dispatch's artifact is the only source of its rows.
+      - name: Download the new pin's evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.evaluate.outputs.new_run_id }}
+          DIR: ${{ runner.temp }}/evidence-new
+        run: gh run download "$RUN_ID" -n skill-evaluator-tier1-evidence-attempt-1 -D "$DIR"
+      - name: Download the replaced pin's evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.evaluate.outputs.old_run_id }}
+          DIR: ${{ runner.temp }}/evidence-old
+        run: gh run download "$RUN_ID" -n skill-evaluator-tier1-evidence-attempt-1 -D "$DIR"
       - name: Decide the merge (writes merge=false when a fact cannot be read)
         id: decide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_EVIDENCE_DIR: ${{ runner.temp }}/evidence-new
+          OLD_EVIDENCE_DIR: ${{ runner.temp }}/evidence-old
           PLAN_VERSION: ${{ needs.plan.outputs.version }}
           PR_NUMBER: ${{ needs.open.outputs.pr_number }}
           HEAD_SHA: ${{ needs.open.outputs.head_sha }}

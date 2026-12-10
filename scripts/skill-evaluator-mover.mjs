@@ -1,8 +1,9 @@
 // 47c: the scheduled SkillEvaluator pin mover's verbs. Every REST call goes through an injected api, so the tests run on fakes: no network,
 // no real sleep. The token reaches a verb only through its env, is never printed, and reaches no error text.
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decideMerge, planLatest, readCapped } from './skill-evaluator-pin.mjs';
+import { checkPin, decideMerge, parseCaller, planLatest, planMove, readCapped, readCooldownDays, readPlanInputs } from './skill-evaluator-pin.mjs';
 
 const WORKFLOW_FILE = '.github/workflows/skill-checks.yml';
 const WORKFLOW_NAME = 'skill-checks.yml';
@@ -110,15 +111,18 @@ export async function openPin({ api, env, planned }) {
     if (open) return { status: 'reused', number: open.number, headSha: open.head.sha, message: `PASS skill-evaluator open: reusing pull request #${open.number}` };
 
     if (!branchExists) {
+      // 47c second half, item 2: one finished commit through the Git data API, then the branch ref LAST. A kill before the ref leaves no
+      // branch; a kill after it leaves a right branch with no pull request, which the next run opens (the branch file already equals the plan).
       const main = await api('GET', `/repos/${repo}/git/ref/heads/main`);
-      await api('POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: main.object.sha });
-      const mainFile = await api('GET', `/repos/${repo}/contents/${WORKFLOW_FILE}?ref=main`);
-      await api('PUT', `/repos/${repo}/contents/${WORKFLOW_FILE}`, {
+      const base = await api('GET', `/repos/${repo}/git/commits/${main.object.sha}`);
+      const blob = await api('POST', `/repos/${repo}/git/blobs`, { content: planned.text, encoding: 'utf-8' });
+      const tree = await api('POST', `/repos/${repo}/git/trees`, { base_tree: base.tree.sha, tree: [{ path: WORKFLOW_FILE, mode: '100644', type: 'blob', sha: blob.sha }] });
+      const made = await api('POST', `/repos/${repo}/git/commits`, {
         message: `ci: move the SkillEvaluator pin to v${version} (${MARKER})`,
-        content: Buffer.from(planned.text, 'utf8').toString('base64'),
-        branch,
-        sha: mainFile.sha,
+        tree: tree.sha,
+        parents: [main.object.sha],
       });
+      await api('POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: made.sha });
     }
     const pr = await api('POST', `/repos/${repo}/pulls`, {
       title: `ci: move the SkillEvaluator pin to v${version}`,
@@ -241,7 +245,7 @@ const VALUE_RE = {
   word: /^[a-z-]+$/,
   number: /^\d*$/,
   sha: /^([0-9a-f]{40})?$/,
-  merge: /^merge=(true|false)$/,
+  merge: /^(true|false)$/,
 };
 
 export function outputLine(name, value, re) {
@@ -249,9 +253,178 @@ export function outputLine(name, value, re) {
   return `${name}=${value}\n`;
 }
 
-// The live fact gather is not built yet (47c wave 2's open item). Until it is, decide refuses, which is what a WATCHED step must do.
-async function gatherFacts() {
-  throw new Error('the live fact gather is not built yet; the merge decision stays false');
+// 47c second half, item 1: the decide step's reading. Every fact is read through the injected api, evidence and plan source. A read that
+// fails throws; nothing here turns a missing answer into a value that could pass. The shape it returns is decideMerge's input.
+const WORKFLOW_PATH = '.github/workflows/skill-checks.yml';
+const REPORT_DIR_RE = /^skill-\d{3}$/;
+const PAGE = 100;
+const MAX_PAGES = 30;
+const imageOf = (digest) => `ghcr.io/nvidia/skillevaluator-tier1@sha256:${digest}`;
+
+function decodeContent(answer) {
+  if (!answer || typeof answer.content !== 'string') throw new Error('a contents answer carried no content');
+  return Buffer.from(answer.content, 'base64').toString('utf8');
+}
+
+async function listPages(api, route) {
+  const out = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const rows = await api('GET', `${route}${route.includes('?') ? '&' : '?'}per_page=${PAGE}&page=${page}`);
+    if (!Array.isArray(rows)) throw new Error(`${route} did not answer a list`);
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+  throw new Error(`${route} runs past ${MAX_PAGES} pages; the read is refused`);
+}
+
+// The evidence of one dispatch, read from disk: summary.json, then each skill's report. A report folder is named only by the skill-NNN form.
+export function readEvidenceDir(dir) {
+  const summary = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8'));
+  const reports = {};
+  const skills = Array.isArray(summary.skills) ? summary.skills : [];
+  for (const skill of skills) {
+    if (!skill || typeof skill.report_dir !== 'string' || !REPORT_DIR_RE.test(skill.report_dir)) {
+      throw new Error('a skill names a report_dir that is not the skill-NNN form');
+    }
+    reports[skill.report_dir] = JSON.parse(fs.readFileSync(path.join(dir, skill.report_dir, 'skillevaluator-tier1.json'), 'utf8'));
+  }
+  return { summary, reports };
+}
+
+export async function gatherFacts({
+  api,
+  env,
+  readEvidence = readEvidenceDir,
+  readPlan = readPlanInputs,
+  cooldownDays = readCooldownDays(WORKFLOW_PATH),
+  now = Date.now,
+  sleep = defaultSleep,
+  pollMs = 20000,
+  timeoutMs = 40 * 60000,
+}) {
+  const repo = repoOf(env);
+  const version = versionOf(env);
+  const head = need(env.HEAD_SHA, HEX40, 'HEAD_SHA');
+  const number = env.PR_NUMBER;
+  if (typeof number !== 'string' || !/^[1-9]\d*$/.test(number)) throw new Error('PR_NUMBER must be a pull request number');
+  const branch = `skill-evaluator-pin/v${version}`;
+
+  // The pull request, its one commit and its files. Its head must be the commit the run was asked about.
+  const pull = await api('GET', `/repos/${repo}/pulls/${number}`);
+  if (!pull || !pull.head || pull.head.sha !== head) throw new Error(`pull request #${number}'s head is not HEAD_SHA`);
+  const commit = await api('GET', `/repos/${repo}/commits/${head}`);
+  const parents = Array.isArray(commit.parents) ? commit.parents.map((p) => p && p.sha) : [];
+  const files = (await listPages(api, `/repos/${repo}/pulls/${number}/files`)).map((f) => f && f.filename);
+  const pr = {
+    state: pull.state,
+    headRef: pull.head.ref,
+    headSha: pull.head.sha,
+    headRepo: pull.head.repo ? pull.head.repo.full_name : undefined,
+    parents,
+    baseRef: pull.base ? pull.base.ref : undefined,
+    author: pull.user ? pull.user.login : undefined,
+    body: pull.body,
+    files,
+  };
+
+  // The required checks: every context the default branch's ruleset names. None is an empty list, which decideMerge refuses.
+  const rules = await api('GET', `/repos/${repo}/rules/branches/main`);
+  if (!Array.isArray(rules)) throw new Error('the branch rules did not answer a list');
+  const requiredChecks = [];
+  for (const rule of rules) {
+    const contexts = rule && rule.type === 'required_status_checks' && rule.parameters ? rule.parameters.required_status_checks : null;
+    if (!Array.isArray(contexts)) continue;
+    for (const c of contexts) if (c && typeof c.context === 'string' && !requiredChecks.includes(c.context)) requiredChecks.push(c.context);
+  }
+
+  // The check runs at the head, polled until each required name has a run and none is unfinished, or the deadline passes.
+  const wanted = new Set(requiredChecks);
+  async function readChecks() {
+    const raw = [];
+    let total = null;
+    let seen = 0;
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const body = await api('GET', `/repos/${repo}/commits/${head}/check-runs?per_page=${PAGE}&filter=all&page=${page}`);
+      if (!body || !Array.isArray(body.check_runs) || !Number.isInteger(body.total_count)) throw new Error('the check runs did not answer a list');
+      total = body.total_count;
+      seen += body.check_runs.length;
+      for (const run of body.check_runs) if (wanted.has(run.name)) raw.push(run);
+      if (body.check_runs.length < PAGE) break;
+    }
+    if (seen < total) throw new Error(`the check runs read ${seen} of ${total}; short of total_count`);
+    const entries = [];
+    for (const c of raw) {
+      let one = null;
+      if (c.check_suite && Number.isInteger(c.check_suite.id)) {
+        const runs = await api('GET', `/repos/${repo}/actions/runs?check_suite_id=${c.check_suite.id}`);
+        const list = runs && Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
+        one = list.length === 1 ? list[0] : null;
+      }
+      entries.push({
+        name: c.name,
+        status: c.status,
+        conclusion: c.conclusion,
+        headSha: c.head_sha,
+        event: one ? one.event : undefined,
+        runStatus: one ? one.status : undefined,
+        runConclusion: one ? one.conclusion : undefined,
+        runHeadSha: one ? one.head_sha : undefined,
+      });
+    }
+    return entries;
+  }
+  const deadline = now() + timeoutMs;
+  let checks;
+  for (;;) {
+    checks = await readChecks();
+    const named = new Set(checks.map((c) => c.name));
+    const absent = requiredChecks.some((n) => !named.has(n));
+    const unfinished = checks.some((c) => c.status !== 'completed');
+    if ((!absent && !unfinished) || now() >= deadline) break;
+    await sleep(pollMs);
+  }
+
+  // The bundle: the pin file at the head must equal planMove's text built from the pin file at the head's ONLY parent, and pass checkPin.
+  const oldText = parents.length === 1 ? decodeContent(await api('GET', `/repos/${repo}/contents/${WORKFLOW_PATH}?ref=${parents[0]}`)) : null;
+  const headText = decodeContent(await api('GET', `/repos/${repo}/contents/${WORKFLOW_PATH}?ref=${head}`));
+  const planInputs = await readPlan(version);
+  const planned = oldText ? planMove({ workflowText: oldText, version, ...planInputs, cooldownDays, now: now() }) : { ok: false, text: null };
+  const bundleOk = Boolean(planned.ok && planned.text === headText && checkPin({ workflowText: headText, tagCommit: planInputs.tagCommit, bundleText: planInputs.bundleText }).ok);
+  const expected = {
+    headRef: branch,
+    repo,
+    author: env.MOVER_AUTHOR,
+    marker: `${MARKER}: v${version}`,
+    oldImage: oldText ? imageOf(parseCaller(oldText).digest) : undefined,
+    newImage: planned.ok ? imageOf(parseCaller(planned.text).digest) : undefined,
+  };
+
+  // The two evaluations: each dispatch's run, then its evidence read whole.
+  async function side(runId, dirEnv) {
+    if (typeof runId !== 'string' || !/^\d+$/.test(runId)) throw new Error('a run id must be digits');
+    if (typeof env[dirEnv] !== 'string' || env[dirEnv] === '') throw new Error(`${dirEnv} is missing`);
+    const run = await api('GET', `/repos/${repo}/actions/runs/${runId}`);
+    if (!run || run.path !== WORKFLOW_PATH || run.event !== 'workflow_dispatch') throw new Error(`run ${runId} is not a skill-checks dispatch`);
+    const bundle = readEvidence(env[dirEnv]);
+    const rows = evidenceRows(bundle.summary, bundle.reports);
+    if (!rows) throw new Error(`the evidence of run ${runId} cannot be read whole`);
+    return { status: run.status, conclusion: run.conclusion, commit: rows.commit, image: rows.image, mode: rows.mode, rows: rows.rows, validators: rows.validators };
+  }
+  const evaluation = { old: await side(env.OLD_RUN_ID, 'OLD_EVIDENCE_DIR'), new: await side(env.NEW_RUN_ID, 'NEW_EVIDENCE_DIR') };
+
+  return {
+    now: now(),
+    cooldownDays,
+    oldVersion: oldText ? parseCaller(oldText).version : undefined,
+    newVersion: version,
+    release: planInputs.release,
+    bundleOk,
+    requiredChecks,
+    checks,
+    evaluation,
+    pr,
+    expected,
+  };
 }
 
 export async function runCli(verb, environment, io) {
@@ -286,7 +459,8 @@ export async function runCli(verb, environment, io) {
     return 0;
   }
   if (verb === 'decide') {
-    const r = await decideRun({ gather: gatherFacts, writeOutput: (line) => io.writeOutput(outputLine('merge', line.slice('merge='.length), VALUE_RE.merge)) });
+    const gather = io.gather || (() => gatherFacts({ api: makeApi(environment.GITHUB_TOKEN || ''), env: environment }));
+    const r = await decideRun({ gather, writeOutput: (line) => io.writeOutput(outputLine('merge', line.slice('merge='.length), VALUE_RE.merge)) });
     for (const reason of r.reasons) io.log(`${r.merge ? 'PASS' : 'REFUSE'} skill-evaluator decide: ${reason}`);
     return r.failed ? 1 : 0;
   }

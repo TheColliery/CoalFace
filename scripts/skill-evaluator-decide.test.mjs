@@ -36,7 +36,7 @@ function base() {
       old: { status: 'completed', conclusion: 'failure', commit: OLD, image: OLD_IMG, mode: 'all', rows: [ROW], validators: ['Schema', 'QUALITY'] },
       new: { status: 'completed', conclusion: 'failure', commit: HEAD, image: NEW_IMG, mode: 'all', rows: [ROW], validators: ['Schema', 'QUALITY'] },
     },
-    pr: { headRef: HEAD_REF, headSha: HEAD, headRepo: REPO, parents: [OLD], baseRef: 'main', author: 'HetCreep', body: `${MARKER}\n`, files: [WF] },
+    pr: { state: 'open', headRef: HEAD_REF, headSha: HEAD, headRepo: REPO, parents: [OLD], baseRef: 'main', author: 'HetCreep', body: `${MARKER}\n`, files: [WF] },
     expected: { headRef: HEAD_REF, repo: REPO, author: 'HetCreep', marker: MARKER, oldImage: OLD_IMG, newImage: NEW_IMG },
   };
 }

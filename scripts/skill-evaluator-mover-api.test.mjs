@@ -43,6 +43,13 @@ test('an absent PIN_MOVER_TOKEN refuses before any api call, and names the secre
   assert.equal(calls.length, 0);
 });
 
+test('an absent secret refuses even when the version is empty: the token is checked first, so it is loud every week', async () => {
+  const { api, calls } = fakeApi([]);
+  const r = await openPin({ api, env: env({ PIN_MOVER_TOKEN: '', PLAN_VERSION: '' }), planned: PLANNED });
+  assert.equal(r.status, 'refused');
+  assert.equal(calls.length, 0);
+});
+
 test('an empty version is nothing to move, with no api call', async () => {
   const { api, calls } = fakeApi([]);
   const r = await openPin({ api, env: env({ PLAN_VERSION: '' }), planned: PLANNED });
@@ -55,9 +62,11 @@ test('a fresh open makes the exact calls in order and opens one pull request', a
     [is('GET', `/repos/${REPO}/pulls?`), []],
     [is('GET', `/repos/${REPO}/git/ref/heads/${BR}`), notFound()],
     [is('GET', `/repos/${REPO}/git/ref/heads/main`), refOf(MAIN)],
+    [is('GET', `/repos/${REPO}/git/commits/${MAIN}`), { tree: { sha: '9'.repeat(40) } }],
+    [is('POST', `/repos/${REPO}/git/blobs`), { sha: '8'.repeat(40) }],
+    [is('POST', `/repos/${REPO}/git/trees`), { sha: '7'.repeat(40) }],
+    [is('POST', `/repos/${REPO}/git/commits`), { sha: '6'.repeat(40) }],
     [is('POST', `/repos/${REPO}/git/refs`), {}],
-    [is('GET', `/repos/${REPO}/contents/${WF}`), contentsMain],
-    [is('PUT', `/repos/${REPO}/contents/${WF}`), {}],
     [is('POST', `/repos/${REPO}/pulls`), { number: 7, head: { sha: HEAD } }],
   ]);
   const r = await openPin({ api, env: env(), planned: PLANNED });
@@ -67,9 +76,11 @@ test('a fresh open makes the exact calls in order and opens one pull request', a
     `GET /repos/${REPO}/pulls`,
     `GET /repos/${REPO}/git/ref/heads/${BR}`,
     `GET /repos/${REPO}/git/ref/heads/main`,
+    `GET /repos/${REPO}/git/commits/${MAIN}`,
+    `POST /repos/${REPO}/git/blobs`,
+    `POST /repos/${REPO}/git/trees`,
+    `POST /repos/${REPO}/git/commits`,
     `POST /repos/${REPO}/git/refs`,
-    `GET /repos/${REPO}/contents/${WF}`,
-    `PUT /repos/${REPO}/contents/${WF}`,
     `POST /repos/${REPO}/pulls`,
   ]);
 });
@@ -195,7 +206,7 @@ test('decide writes merge=true once when every fact holds', async () => {
       old: { status: 'completed', conclusion: 'failure', commit: MAIN, image: 'old-img', mode: 'all', rows: ['r'], validators: ['v'] },
       new: { status: 'completed', conclusion: 'failure', commit: HEAD, image: 'new-img', mode: 'all', rows: ['r'], validators: ['v'] },
     },
-    pr: { headRef: BR, headSha: HEAD, headRepo: REPO, parents: [MAIN], baseRef: 'main', author: 'HetCreep', body: 'skill-evaluator-pin-mover: v1.4.0\n', files: [WF] },
+    pr: { state: 'open', headRef: BR, headSha: HEAD, headRepo: REPO, parents: [MAIN], baseRef: 'main', author: 'HetCreep', body: 'skill-evaluator-pin-mover: v1.4.0\n', files: [WF] },
     expected: { headRef: BR, repo: REPO, author: 'HetCreep', marker: 'skill-evaluator-pin-mover: v1.4.0', oldImage: 'old-img', newImage: 'new-img' },
   };
   const r = await decideRun({ gather: async () => facts, writeOutput: (l) => out.push(l) });
@@ -217,4 +228,57 @@ test('merge refuses a PR number or a head SHA that fails its pattern', async () 
   await assert.rejects(mergePr({ api, env: env({ PR_NUMBER: 'x', HEAD_SHA: HEAD }) }), /PR_NUMBER/);
   await assert.rejects(mergePr({ api, env: env({ PR_NUMBER: '21', HEAD_SHA: 'short' }) }), /HEAD_SHA/);
   assert.equal(calls.length, 0);
+});
+
+// A stateful GitHub for the two kills: the branch exists only once its ref is written, and the first ref write can be made to die.
+function gitWorld({ refFails = false, branchAt = null } = {}) {
+  const refs = new Map();
+  if (branchAt) refs.set(BR, branchAt);
+  let failNext = refFails;
+  const log = [];
+  const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
+  const api = async (method, route, body) => {
+    const p = route.split('?')[0];
+    log.push(`${method} ${p}`);
+    if (method === 'GET' && p === `/repos/${REPO}/pulls`) return [];
+    if (method === 'GET' && p === `/repos/${REPO}/git/ref/heads/main`) return refOf(MAIN);
+    if (method === 'GET' && p === `/repos/${REPO}/git/commits/${MAIN}`) return { tree: { sha: '9'.repeat(40) } };
+    if (method === 'POST' && p === `/repos/${REPO}/git/blobs`) return { sha: '8'.repeat(40) };
+    if (method === 'POST' && p === `/repos/${REPO}/git/trees`) return { sha: '7'.repeat(40) };
+    if (method === 'POST' && p === `/repos/${REPO}/git/commits`) return { sha: '6'.repeat(40) };
+    if (method === 'POST' && p === `/repos/${REPO}/git/refs`) {
+      if (failNext) { failNext = false; throw new Error('simulated kill before the ref landed'); }
+      refs.set(BR, body.sha);
+      return {};
+    }
+    if (method === 'GET' && p === `/repos/${REPO}/git/ref/heads/${BR}`) {
+      if (!refs.has(BR)) throw notFound();
+      return refOf(refs.get(BR));
+    }
+    if (method === 'GET' && p === `/repos/${REPO}/contents/${WF}`) return { content: b64(PLANNED.text) };
+    if (method === 'POST' && p === `/repos/${REPO}/pulls`) return { number: 7, head: { sha: refs.get(BR) } };
+    throw notFound();
+  };
+  return { api, log, refs };
+}
+
+test('a kill before the branch ref leaves no branch, and the next run opens a fresh one', async () => {
+  const w = gitWorld({ refFails: true });
+  await assert.rejects(openPin({ api: w.api, env: env(), planned: PLANNED }), /simulated kill/);
+  assert.equal(w.refs.has(BR), false, 'no branch exists after the kill');
+  const second = await openPin({ api: w.api, env: env(), planned: PLANNED });
+  assert.equal(second.status, 'opened');
+  assert.equal(w.log.filter((l) => l === `POST /repos/${REPO}/git/refs`).length, 2);
+});
+
+test('a kill after the branch ref, before the pull request, is resumed by opening that pull request only', async () => {
+  const w = gitWorld({ branchAt: 'd'.repeat(40) });
+  const r = await openPin({ api: w.api, env: env(), planned: PLANNED });
+  assert.equal(r.status, 'opened');
+  assert.deepEqual(w.log, [
+    `GET /repos/${REPO}/pulls`,
+    `GET /repos/${REPO}/git/ref/heads/${BR}`,
+    `GET /repos/${REPO}/contents/${WF}`,
+    `POST /repos/${REPO}/pulls`,
+  ]);
 });

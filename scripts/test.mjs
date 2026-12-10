@@ -64,6 +64,8 @@ const TESTS = [
   // 47c: the mover's evidence reader and its workflow-file checks; the mover's verbs, through injected fakes only.
   'scripts/skill-evaluator-mover.test.mjs',
   'scripts/skill-evaluator-mover-api.test.mjs',
+  // 47c second half: the decide step's reading (every fact through fakes) and the workflow's text checks.
+  'scripts/skill-evaluator-mover-facts.test.mjs',
   // 44c cd1: the github-actions entry of .github/dependabot.yml ignores the SkillEvaluator workflow; the pin mover owns that pin.
   'scripts/dependabot-pin-ignore.test.mjs',
   'scripts/skill-houseid.test.mjs',

@@ -14,6 +14,7 @@ const REPO = 'NVIDIA/SkillEvaluator';
 const DEFAULT_WORKFLOW = '.github/workflows/skill-checks.yml';
 const TIMEOUT_MS = 30000;
 const MAX_BODY_BYTES = 256 * 1024; // 29qo: a body over this is unreadable, so it is never read to the end
+const RELEASE_LIST_BYTES = 1024 * 1024; // 47c second half: the release list of 18 releases is ~292 KB; its own bound, measured 2026-12-11
 const DAY_MS = 86400000;
 const USER_AGENT = 'skill-evaluator-pin'; // a generic client name: no house identity goes to an outside service
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -53,7 +54,7 @@ function parseUses(text) {
   return { sha, version: c ? c[1] : null };
 }
 
-function parseCaller(text) {
+export function parseCaller(text) {
   const digest = IMAGE_RE.exec(text);
   return { ...parseUses(text), digest: digest && DIGEST_RE.test(digest[1]) ? digest[1] : null };
 }
@@ -317,6 +318,7 @@ export function decideMerge(input) {
     reasons.push('the pull request could not be read (fail closed)');
   } else {
     if (!(typeof pr.headSha === 'string' && HEX40.test(pr.headSha))) reasons.push('the PR head SHA is not 40 hex (fail closed)');
+    if (pr.state !== 'open') reasons.push(`the pull request is ${pr.state}, not open`);
     if (pr.headRef !== expected.headRef) reasons.push(`the headRef is ${pr.headRef}, not ${expected.headRef}`);
     if (pr.headRepo !== expected.repo) reasons.push(`the head repository is ${pr.headRepo}, not ${expected.repo}`);
     if (pr.baseRef !== 'main') reasons.push(`the base is ${pr.baseRef}, not main`);
@@ -333,7 +335,9 @@ export function decideMerge(input) {
 
 // 45c2: the newest release --plan-latest may take: a final release (draft and prerelease literally false), the same MAJOR as the
 // current pin, and newer than it. Compared by numbers, never by text. Pure over the list it is handed.
-export function pickLatest(releases, currentVersion) {
+// 47c second half: with a cooldown (an integer, in days) a release still inside it is skipped, and a release whose publish time or
+// clock cannot be read counts as inside. Without one, the newest is picked as before; planMove still refuses an unreadable cooldown.
+export function pickLatest(releases, currentVersion, { now, cooldownDays } = {}) {
   if (!Array.isArray(releases) || !VERSION_RE.test(String(currentVersion))) return null;
   const [major, minor, patch] = currentVersion.split('.').map(Number);
   let best = null;
@@ -342,9 +346,16 @@ export function pickLatest(releases, currentVersion) {
     if (!m || release.draft !== false || release.prerelease !== false) continue;
     const [a, b, c] = m[1].split('.').map(Number);
     if (a !== major || !(b > minor || (b === minor && c > patch))) continue;
+    if (Number.isInteger(cooldownDays) && insideCooldown(release, now, cooldownDays)) continue;
     if (!best || b > best.b || (b === best.b && c > best.c)) best = { version: m[1], b, c, release };
   }
   return best ? { version: best.version, release: best.release } : null;
+}
+
+// 47c second half: true while a release is inside the cooldown, or when its publish time or the clock cannot be read (fail closed).
+function insideCooldown(release, now, cooldownDays) {
+  const published = Date.parse(String(release.published_at));
+  return !Number.isFinite(published) || !Number.isFinite(now) || now - published < cooldownDays * DAY_MS;
 }
 
 async function readTagCommit(version) {
@@ -368,11 +379,11 @@ async function readTagCommit(version) {
 }
 
 // One public GET, bounded and timed. Any failure, including an over-bound body, is null.
-async function fetchCapped(url, headers = {}) {
+async function fetchCapped(url, headers = {}, bound = MAX_BODY_BYTES) {
   try {
     const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok || !res.body) return null;
-    return await readCapped(res.body);
+    return await readCapped(res.body, bound);
   } catch {
     return null;
   }
@@ -435,7 +446,7 @@ export function writeAtomic(file, text) {
 }
 
 // 45c2: every reading a plan needs for one version. Shared by --move and --plan-latest; nothing here decides anything.
-async function readPlanInputs(version) {
+export async function readPlanInputs(version) {
   const release = await readRelease(version);
   const bundleText = await readBundle(version);
   const releaseJsonText = await readReleaseJson(version);
@@ -457,7 +468,9 @@ export async function planLatest(file = DEFAULT_WORKFLOW) {
   }
   const current = parseCaller(workflowText).version;
   if (!current || !VERSION_RE.test(current)) return { exitCode: 1, lines: ['FAIL skill-evaluator plan: the caller has no readable version comment'] };
-  const listText = await fetchCapped(`https://api.github.com/repos/${REPO}/releases?per_page=30`, { Accept: 'application/vnd.github+json' });
+  // 47c second half: the list is read under a 1 MiB bound, not the 256 KB every other read keeps. Measured live on 2026-12-11: the upstream's
+  // 18 releases answer 292,092 bytes at any page size, so the 256 KB bound failed the list closed every time.
+  const listText = await fetchCapped(`https://api.github.com/repos/${REPO}/releases?per_page=30`, { Accept: 'application/vnd.github+json' }, RELEASE_LIST_BYTES);
   let releases = null;
   try {
     releases = listText ? JSON.parse(listText) : null;
@@ -465,20 +478,28 @@ export async function planLatest(file = DEFAULT_WORKFLOW) {
     releases = null;
   }
   if (!Array.isArray(releases)) return { exitCode: 1, lines: ['FAIL skill-evaluator plan: the releases list could not be read (fail closed)'] };
-  const picked = pickLatest(releases, current);
+  // 47c second half: the newest release outside the cooldown; a newer one still inside it is named, never planned.
+  const cooldownDays = readCooldownDays(file);
+  const now = Date.now();
+  const picked = pickLatest(releases, current, { now, cooldownDays });
   if (!picked) {
     const currentMajor = Number(current.split('.')[0]);
     const newerMajor = releases.some((r) => {
       const m = /^v?(\d+)\.\d+\.\d+$/.exec(String(r && r.tag_name));
       return m && Number(m[1]) > currentMajor && r.draft === false && r.prerelease === false;
     });
-    return { exitCode: 0, lines: [newerMajor
-      ? `WAITS for a person: a MAJOR above v${current} is published; no plan`
-      : `PASS skill-evaluator plan: nothing newer than v${current} in its MAJOR`] };
+    if (newerMajor) return { exitCode: 0, lines: [`WAITS for a person: a MAJOR above v${current} is published; no plan`] };
+    const held = pickLatest(releases, current);
+    if (held) {
+      const published = Date.parse(String(held.release.published_at));
+      const ago = Number.isFinite(published) ? `published ${Math.floor((now - published) / DAY_MS)} day(s) ago` : 'with an unreadable publish time';
+      return { exitCode: 0, lines: [`PASS skill-evaluator plan: v${held.version} is inside the ${cooldownDays}-day cooldown (${ago}); no plan`] };
+    }
+    return { exitCode: 0, lines: [`PASS skill-evaluator plan: nothing newer than v${current} in its MAJOR`] };
   }
   const version = picked.version;
   const inputs = await readPlanInputs(version);
-  const result = planMove({ workflowText, version, ...inputs, cooldownDays: readCooldownDays(file), now: Date.now() });
+  const result = planMove({ workflowText, version, ...inputs, cooldownDays, now });
   if (!result.ok) return { exitCode: 1, lines: result.problems.map((p) => `FAIL skill-evaluator plan: ${p}`) };
   const digest = parseCaller(result.text).digest;
   return {

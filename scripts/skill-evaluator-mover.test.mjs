@@ -175,3 +175,35 @@ test('every job declares a timeout-minutes bound', () => {
 test('the author is HetCreep, from the workflow env', () => {
   assert.match(workflowText, /MOVER_AUTHOR: HetCreep/);
 });
+
+// 47c second half, item 4.
+test('plan runs only on the owner repository and on main', () => {
+  assert.match(JOBS.plan, /if: github\.repository_owner == 'TheColliery' && github\.ref == 'refs\/heads\/main'/);
+});
+
+test('open runs whenever plan succeeded: no empty-version condition, so an absent secret is loud every week', () => {
+  assert.ok(!/version != ''/.test(JOBS.open));
+  assert.match(JOBS.open, /needs: plan/);
+});
+
+test('decide reads checks and is bounded to sixty minutes', () => {
+  assert.match(JOBS.decide, /checks: read/);
+  assert.match(JOBS.decide, /timeout-minutes: 60/);
+});
+
+test('decide downloads both dispatches evidence with gh, through env only', () => {
+  assert.match(JOBS.decide, /gh run download "\$RUN_ID" -n skill-evaluator-tier1-evidence-attempt-1 -D "\$DIR"/);
+  assert.match(JOBS.decide, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(JOBS.decide, /NEW_EVIDENCE_DIR: \$\{\{ runner\.temp \}\}/);
+  assert.match(JOBS.decide, /OLD_EVIDENCE_DIR: \$\{\{ runner\.temp \}\}/);
+});
+
+test('only PIN_MOVER_TOKEN and GITHUB_TOKEN are named as secrets anywhere in the file', () => {
+  const names = new Set([...workflowText.matchAll(/secrets\.([A-Za-z_]+)/g)].map((m) => m[1]));
+  for (const name of names) assert.ok(name === 'PIN_MOVER_TOKEN' || name === 'GITHUB_TOKEN', name);
+});
+
+test('merge reads no secret and its step stays off', () => {
+  assert.ok(!JOBS.merge.includes('secrets.'));
+  assert.match(JOBS.merge, /if: false/);
+});
