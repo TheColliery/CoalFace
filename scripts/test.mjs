@@ -58,6 +58,9 @@ const TESTS = [
   'scripts/secret-gate.test.mjs',
   // 29il: the SkillEvaluator pin check (the caller's uses: commit and image digest against the release it names); a room tool, not canon.
   'scripts/skill-evaluator-pin.test.mjs',
+  // 45c2: decideMerge (the merge decision of CARVE-OUT (2)) and pickLatest (--plan-latest's pick); pure, no network.
+  'scripts/skill-evaluator-decide.test.mjs',
+  'scripts/skill-evaluator-latest.test.mjs',
   // 44c cd1: the github-actions entry of .github/dependabot.yml ignores the SkillEvaluator workflow; the pin mover owns that pin.
   'scripts/dependabot-pin-ignore.test.mjs',
   'scripts/skill-houseid.test.mjs',
