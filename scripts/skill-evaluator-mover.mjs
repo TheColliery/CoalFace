@@ -214,6 +214,21 @@ export function evidenceRows(summary, reports) {
       const validator = result.validator;
       // 47c bounce F-2: a validator is kept per skill, so a second skill's validator of the same name is a row of its own.
       if (result.skipped !== true) validators.push(`${name}|${validator}`);
+      // 47c bounce F-1: the evaluator's failures outside findings. One row per counted item, keyed on the field, the skill and the validator,
+      // never the text (the gate text holds ranges that moved between pins). An absent field reads as it does on the real reports; a field in
+      // any other shape is no evidence.
+      let countedOk = true;
+      for (const [field, value] of [
+        ['gate_failures', result.gate_failures],
+        ['tier1_unscanned_paths', result.tier1_unscanned_paths],
+        ['legacy.errors', result.legacy ? result.legacy.errors : undefined],
+        ['legacy.warnings', result.legacy ? result.legacy.warnings : undefined],
+      ]) {
+        if (value === undefined) continue;
+        if (!Array.isArray(value) || value.some((x) => typeof x !== 'string')) { countedOk = false; break; }
+        for (let i = 0; i < value.length; i++) rows.push(['counted', field, name, validator].join('|'));
+      }
+      if (!countedOk) return null;
       if (result.status !== 'passed') rows.push(['status', name, validator, result.status].join('|'));
       for (const scanner of result.incomplete_scans) rows.push(['incomplete', name, validator, scanner].join('|'));
       for (const f of result.findings) {

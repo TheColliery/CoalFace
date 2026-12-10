@@ -389,3 +389,38 @@ test('F-2: a completeness block is recorded per (skill, validator), so its vanis
   const rows = evidenceRows(sum, { 'skill-001': rep });
   assert.ok(rows.validators.includes('completeness|skills/a|SEC'), JSON.stringify(rows.validators));
 });
+
+// ---- 47c bounce F-1: the four counted fields, one row per counted item, keyed on skill, validator and field name, never the text ----
+const F1_SUM = { total: 1, skills: [{ path: 'skills/a', report_dir: 'skill-001' }], selection: { mode: 'all' }, execution: { commit: HEAD, image: IMAGE(NEW_DIG) } };
+const withResult = (extra) => evidenceRows(F1_SUM, { 'skill-001': { results: [{ validator: 'QUALITY', status: 'passed', skipped: false, findings: [], incomplete_scans: [], ...extra }] } });
+const countedRows = (rows, field) => (rows ? rows.rows.filter((r) => r.startsWith(`counted|${field}|`)) : null);
+
+test('F-1: one new gate failure is one more counted row', () => {
+  assert.equal(countedRows(withResult({ gate_failures: ['a'] }), 'gate_failures').length, 1);
+  assert.equal(countedRows(withResult({ gate_failures: ['a', 'b'] }), 'gate_failures').length, 2);
+});
+
+test('F-1: one new legacy error is one more counted row, under legacy.errors', () => {
+  assert.equal(countedRows(withResult({ legacy: { errors: ['x'] } }), 'legacy.errors').length, 1);
+  assert.equal(countedRows(withResult({ legacy: { errors: ['x', 'y'] } }), 'legacy.errors').length, 2);
+});
+
+test('F-1: one new legacy warning is one more counted row, under legacy.warnings', () => {
+  assert.equal(countedRows(withResult({ legacy: { warnings: ['w1'] } }), 'legacy.warnings').length, 1);
+  assert.equal(countedRows(withResult({ legacy: { warnings: ['w1', 'w2'] } }), 'legacy.warnings').length, 2);
+});
+
+test('F-1: one new unscanned path is one more counted row', () => {
+  assert.equal(countedRows(withResult({ tier1_unscanned_paths: ['p'] }), 'tier1_unscanned_paths').length, 1);
+  assert.equal(countedRows(withResult({ tier1_unscanned_paths: ['p', 'q'] }), 'tier1_unscanned_paths').length, 2);
+});
+
+test('F-1: a counted field in an unknown shape reads as no evidence (null), never as a count', () => {
+  assert.equal(withResult({ gate_failures: 'one text, not a list' }), null);
+  assert.equal(withResult({ legacy: { errors: { count: 1 } } }), null);
+  assert.equal(withResult({ tier1_unscanned_paths: [7] }), null);
+});
+
+test('F-1: the same count with changed text gives the same rows, so text is never a key', () => {
+  assert.deepEqual(withResult({ gate_failures: ['alpha'] }).rows, withResult({ gate_failures: ['beta'] }).rows);
+});
