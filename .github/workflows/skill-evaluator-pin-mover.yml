@@ -1,0 +1,147 @@
+# The scheduled SkillEvaluator pin mover (47c; card BB-753; row UMB4-238). Five jobs, one station each: plan, open, evaluate, decide, merge.
+# The merge step is OFF (`if: false`, WATCHED) until the umbrella auditor answers the rows question and the arming ruling is made.
+# The pin mover token is read exactly once in this file, in the env of the open step. No other step reads it.
+name: skill-evaluator-pin-mover
+
+on:
+  schedule:
+    # Thursday 11:30 Asia/Bangkok = 04:30 UTC.
+    - cron: '30 4 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skill-evaluator-pin-mover
+  cancel-in-progress: false
+
+env:
+  MOVER_AUTHOR: HetCreep
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Plan the newest release (writes nothing)
+        id: plan
+        run: node scripts/skill-evaluator-mover.mjs plan
+
+  open:
+    name: open
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.open.outputs.status }}
+      pr_number: ${{ steps.open.outputs.pr_number }}
+      head_sha: ${{ steps.open.outputs.head_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Open the pin pull request
+        id: open
+        env:
+          PIN_MOVER_TOKEN: ${{ secrets.PIN_MOVER_TOKEN }}
+          PLAN_VERSION: ${{ needs.plan.outputs.version }}
+        run: node scripts/skill-evaluator-mover.mjs open
+
+  evaluate:
+    name: evaluate
+    needs: [plan, open]
+    if: needs.open.outputs.status == 'opened' || needs.open.outputs.status == 'reused'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      new_run_id: ${{ steps.evaluate.outputs.new_run_id }}
+      old_run_id: ${{ steps.evaluate.outputs.old_run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Evaluate the new pin and the replaced pin
+        id: evaluate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLAN_VERSION: ${{ needs.plan.outputs.version }}
+          HEAD_SHA: ${{ needs.open.outputs.head_sha }}
+        run: node scripts/skill-evaluator-mover.mjs evaluate
+
+  decide:
+    name: decide
+    needs: [plan, open, evaluate]
+    if: needs.evaluate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      merge: ${{ steps.decide.outputs.merge }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Decide the merge (writes merge=false when a fact cannot be read)
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLAN_VERSION: ${{ needs.plan.outputs.version }}
+          PR_NUMBER: ${{ needs.open.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.open.outputs.head_sha }}
+          NEW_RUN_ID: ${{ needs.evaluate.outputs.new_run_id }}
+          OLD_RUN_ID: ${{ needs.evaluate.outputs.old_run_id }}
+        run: node scripts/skill-evaluator-mover.mjs decide
+
+  merge:
+    name: merge
+    needs: [open, decide]
+    if: needs.decide.outputs.merge == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # WATCHED: switched off until the umbrella auditor answers the rows question and the arming ruling is made. It carries no secret.
+      - name: Squash-merge the decided pull request
+        if: false
+        env:
+          PR_NUMBER: ${{ needs.open.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.open.outputs.head_sha }}
+        run: node scripts/skill-evaluator-mover.mjs merge

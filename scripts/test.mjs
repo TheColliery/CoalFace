@@ -61,6 +61,9 @@ const TESTS = [
   // 45c2: decideMerge (the merge decision of CARVE-OUT (2)) and pickLatest (--plan-latest's pick); pure, no network.
   'scripts/skill-evaluator-decide.test.mjs',
   'scripts/skill-evaluator-latest.test.mjs',
+  // 47c: the mover's evidence reader and its workflow-file checks; the mover's verbs, through injected fakes only.
+  'scripts/skill-evaluator-mover.test.mjs',
+  'scripts/skill-evaluator-mover-api.test.mjs',
   // 44c cd1: the github-actions entry of .github/dependabot.yml ignores the SkillEvaluator workflow; the pin mover owns that pin.
   'scripts/dependabot-pin-ignore.test.mjs',
   'scripts/skill-houseid.test.mjs',

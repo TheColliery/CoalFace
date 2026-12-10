@@ -211,7 +211,24 @@ export function planMove({ workflowText, version, release, bundleText, releaseJs
 // 45c2: the merge decision of CARVE-OUT (2) of AGENTS.md §GitHub (card BB-753; design scratchpad/45c/mover-design.md). Pure: nothing
 // here reads a file, the network or the clock, so `now` is passed in. Every condition must hold; each failed one adds its own reason.
 // The evaluation is judged by its rows, never by its conclusion alone: a failure with readable rows is not a refusal by itself.
-export function decideMerge({ now, cooldownDays, oldVersion, newVersion, release, bundleOk, requiredChecks, checks, evaluation, pr, expected }) {
+const RUN_EVENTS = new Set(['push', 'pull_request', 'pull_request_review', 'pull_request_target', 'deployment', 'deployment_status']);
+const HEX40 = /^[0-9a-f]{40}$/;
+const WORKFLOW_FILE = '.github/workflows/skill-checks.yml';
+
+// One check run is a pass only on its own event, completed and successful as a run, and on the PR head commit (checks and runs alike).
+function checkRunOk(c, head) {
+  return c.status === 'completed' && c.conclusion === 'success' && RUN_EVENTS.has(c.event)
+    && c.runStatus === 'completed' && c.runConclusion === 'success' && head !== null && c.headSha === head && c.runHeadSha === head;
+}
+
+function countRows(rows) {
+  const counts = new Map();
+  for (const key of rows) counts.set(key, (counts.get(key) || 0) + 1);
+  return counts;
+}
+
+export function decideMerge(input) {
+  const { now, cooldownDays, oldVersion, newVersion, release, bundleOk, requiredChecks, checks, evaluation, pr, expected } = input && typeof input === 'object' ? input : {};
   const reasons = [];
   const cooldownValid = Number.isInteger(cooldownDays) && cooldownDays >= 0;
   if (!cooldownValid) reasons.push('the cooldown is not a non-negative integer (fail closed)');
@@ -234,45 +251,80 @@ export function decideMerge({ now, cooldownDays, oldVersion, newVersion, release
     reasons.push(`a MAJOR change (${oldVersion} to ${newVersion}) waits for a person`);
   }
 
+  const head = pr && typeof pr === 'object' && typeof pr.headSha === 'string' ? pr.headSha : null;
   if (!Array.isArray(requiredChecks) || requiredChecks.length === 0) {
     reasons.push('the required checks list is missing or empty (fail closed)');
   } else if (!Array.isArray(checks)) {
     reasons.push('the check list could not be read (fail closed)');
   } else {
     for (const name of requiredChecks) {
-      const check = checks.find((c) => c && c.name === name);
-      if (!check) reasons.push(`required check ${name} is missing from the checks`);
-      else if (check.status !== 'completed' || check.conclusion !== 'success') {
-        reasons.push(`required check ${name} is not a success (status ${check.status}, conclusion ${check.conclusion})`);
+      const runs = checks.filter((c) => c && c.name === name);
+      if (runs.length === 0) {
+        reasons.push(`required check ${name} has no run at the head`);
+      } else {
+        const bad = runs.find((c) => !checkRunOk(c, head));
+        if (bad) {
+          reasons.push(`required check ${name} has a run that is not a success on the head commit: ${JSON.stringify({ event: bad.event, status: bad.status, conclusion: bad.conclusion, runStatus: bad.runStatus, runConclusion: bad.runConclusion })}`);
+        }
       }
     }
   }
 
-  if (!evaluation || typeof evaluation !== 'object') {
-    reasons.push('the evaluation is absent (fail closed)');
-  } else {
-    if (evaluation.status !== 'completed') reasons.push(`the evaluation has not completed (status ${evaluation.status})`);
-    if (evaluation.conclusion !== 'success' && evaluation.conclusion !== 'failure') {
-      reasons.push(`the evaluation conclusion ${evaluation.conclusion} is neither success nor failure (fail closed)`);
+  // The evaluation is two runs of the evaluator, the replaced pin and the new one. Both must have finished, and their rows are compared by count.
+  const sides = evaluation && typeof evaluation === 'object' ? evaluation : null;
+  const old = sides && sides.old && typeof sides.old === 'object' ? sides.old : null;
+  const nw = sides && sides.new && typeof sides.new === 'object' ? sides.new : null;
+  if (!sides) reasons.push('the evaluation is absent (fail closed)');
+  if (sides && !old) reasons.push('the old evaluation is absent (fail closed)');
+  if (sides && !nw) reasons.push('the new evaluation is absent (fail closed)');
+  for (const [label, side] of [['old', old], ['new', nw]]) {
+    if (!side) continue;
+    if (side.status !== 'completed') reasons.push(`the ${label} evaluation has not completed (status ${side.status})`);
+    if (side.conclusion !== 'success' && side.conclusion !== 'failure') {
+      reasons.push(`the ${label} evaluation conclusion ${side.conclusion} is neither success nor failure (fail closed)`);
     }
-    if (!Array.isArray(evaluation.oldRows) || !Array.isArray(evaluation.newRows)) {
-      reasons.push('the evaluation rows are not readable as arrays (fail closed)');
-    } else {
-      const old = new Set(evaluation.oldRows);
-      const added = evaluation.newRows.filter((row) => !old.has(row));
-      if (added.length) reasons.push(`the evaluation has ${added.length} new row(s) the replaced pin does not raise: ${added.join(', ')}`);
+    if (side.mode !== 'all') reasons.push(`the ${label} evaluation ran in mode ${side.mode}, not all`);
+    if (!Array.isArray(side.rows) || !Array.isArray(side.validators)) {
+      reasons.push(`the ${label} evaluation rows and validators are not readable as arrays (fail closed)`);
+    }
+  }
+  if (nw && pr && typeof pr === 'object' && nw.commit !== pr.headSha) {
+    reasons.push(`the new evaluation ran at ${nw.commit}, not the PR head ${pr.headSha}`);
+  }
+  if (old && pr && typeof pr === 'object' && !(Array.isArray(pr.parents) && pr.parents.length === 1 && pr.parents[0] === old.commit)) {
+    reasons.push('the PR head is not exactly one commit on top of the replaced pin: its parent is not the old evaluation commit');
+  }
+  if (old && expected && typeof expected === 'object' && old.image !== expected.oldImage) {
+    reasons.push(`the old evaluation ran image ${old.image}, not ${expected.oldImage}`);
+  }
+  if (nw && expected && typeof expected === 'object' && nw.image !== expected.newImage) {
+    reasons.push(`the new evaluation ran image ${nw.image}, not ${expected.newImage}`);
+  }
+  if (old && nw && Array.isArray(old.rows) && Array.isArray(nw.rows)) {
+    const before = countRows(old.rows);
+    for (const [key, n] of countRows(nw.rows)) {
+      const extra = n - (before.get(key) || 0);
+      if (extra > 0) reasons.push(`the new evaluation raises a new row the replaced pin does not raise (${extra} more): ${key}`);
+    }
+  }
+  if (old && nw && Array.isArray(old.validators) && Array.isArray(nw.validators)) {
+    for (const v of old.validators) {
+      if (!nw.validators.includes(v)) reasons.push(`validator ${v} ran on the replaced pin and not on the new one`);
     }
   }
 
-  if (!pr || typeof pr !== 'object' || !expected) {
+  if (!pr || typeof pr !== 'object' || !expected || typeof expected !== 'object') {
     reasons.push('the pull request could not be read (fail closed)');
   } else {
+    if (!(typeof pr.headSha === 'string' && HEX40.test(pr.headSha))) reasons.push('the PR head SHA is not 40 hex (fail closed)');
     if (pr.headRef !== expected.headRef) reasons.push(`the headRef is ${pr.headRef}, not ${expected.headRef}`);
+    if (pr.headRepo !== expected.repo) reasons.push(`the head repository is ${pr.headRepo}, not ${expected.repo}`);
+    if (pr.baseRef !== 'main') reasons.push(`the base is ${pr.baseRef}, not main`);
     if (pr.author !== expected.author) reasons.push(`the author is ${pr.author}, not ${expected.author}`);
     if (typeof pr.body !== 'string' || !pr.body.includes(expected.marker)) reasons.push('the body does not carry the mover marker');
     const files = Array.isArray(pr.files) ? pr.files : null;
-    if (!files || files.length !== 1 || files[0] !== '.github/workflows/skill-checks.yml') {
-      reasons.push(`the pull request touches files other than .github/workflows/skill-checks.yml: ${JSON.stringify(files)}`);
+    if (!files || files.length !== 1 || files[0] !== WORKFLOW_FILE) {
+      reasons.push(`the pull request touches files other than ${WORKFLOW_FILE}: ${JSON.stringify(files)}`);
     }
   }
 
@@ -394,30 +446,17 @@ async function readPlanInputs(version) {
   return { release, bundleText, releaseJsonText, tagCommit, blobAtTag, blobAtRef };
 }
 
-// 45c2: --plan-latest prints the plan for the newest final release of the current MAJOR, and writes nothing. A newer MAJOR is
-// named as waiting for a person, never planned.
-async function planLatestMain(args) {
-  const unknown = args.find((a) => a.startsWith('-'));
-  if (unknown || args.length > 1) {
-    process.stderr.write(`${unknown ? `unknown option: ${unknown}` : '--plan-latest takes at most one workflow file'}\n${USAGE}`);
-    process.exitCode = 64;
-    return;
-  }
-  const file = args[0] || DEFAULT_WORKFLOW;
+// 47c: the one plan, shared by --plan-latest (which prints it) and the mover's plan verb (which reads it). The newest final release of
+// the current MAJOR that planMove accepts; a newer MAJOR is named as waiting for a person. Writes nothing. Returns { exitCode, lines, version, text }.
+export async function planLatest(file = DEFAULT_WORKFLOW) {
   let workflowText;
   try {
     workflowText = fs.readFileSync(file, 'utf8');
   } catch {
-    process.stdout.write(`FAIL skill-evaluator plan: cannot read ${file}\n`);
-    process.exitCode = 1;
-    return;
+    return { exitCode: 1, lines: [`FAIL skill-evaluator plan: cannot read ${file}`] };
   }
   const current = parseCaller(workflowText).version;
-  if (!current || !VERSION_RE.test(current)) {
-    process.stdout.write('FAIL skill-evaluator plan: the caller has no readable version comment\n');
-    process.exitCode = 1;
-    return;
-  }
+  if (!current || !VERSION_RE.test(current)) return { exitCode: 1, lines: ['FAIL skill-evaluator plan: the caller has no readable version comment'] };
   const listText = await fetchCapped(`https://api.github.com/repos/${REPO}/releases?per_page=30`, { Accept: 'application/vnd.github+json' });
   let releases = null;
   try {
@@ -425,11 +464,7 @@ async function planLatestMain(args) {
   } catch {
     releases = null;
   }
-  if (!Array.isArray(releases)) {
-    process.stdout.write('FAIL skill-evaluator plan: the releases list could not be read (fail closed)\n');
-    process.exitCode = 1;
-    return;
-  }
+  if (!Array.isArray(releases)) return { exitCode: 1, lines: ['FAIL skill-evaluator plan: the releases list could not be read (fail closed)'] };
   const picked = pickLatest(releases, current);
   if (!picked) {
     const currentMajor = Number(current.split('.')[0]);
@@ -437,20 +472,35 @@ async function planLatestMain(args) {
       const m = /^v?(\d+)\.\d+\.\d+$/.exec(String(r && r.tag_name));
       return m && Number(m[1]) > currentMajor && r.draft === false && r.prerelease === false;
     });
-    process.stdout.write(newerMajor
-      ? `WAITS for a person: a MAJOR above v${current} is published; no plan\n`
-      : `PASS skill-evaluator plan: nothing newer than v${current} in its MAJOR\n`);
-    return;
+    return { exitCode: 0, lines: [newerMajor
+      ? `WAITS for a person: a MAJOR above v${current} is published; no plan`
+      : `PASS skill-evaluator plan: nothing newer than v${current} in its MAJOR`] };
   }
   const version = picked.version;
   const inputs = await readPlanInputs(version);
   const result = planMove({ workflowText, version, ...inputs, cooldownDays: readCooldownDays(file), now: Date.now() });
-  if (!result.ok) {
-    for (const problem of result.problems) process.stdout.write(`FAIL skill-evaluator plan: ${problem}\n`);
-    process.exitCode = 1;
+  if (!result.ok) return { exitCode: 1, lines: result.problems.map((p) => `FAIL skill-evaluator plan: ${p}`) };
+  const digest = parseCaller(result.text).digest;
+  return {
+    exitCode: 0,
+    lines: [`PLAN skill-evaluator: v${version} ${short(inputs.tagCommit)} ${short(digest)} (nothing written)`],
+    version,
+    oldVersion: current,
+    text: result.text,
+  };
+}
+
+// 45c2: --plan-latest prints the plan for the newest final release of the current MAJOR, and writes nothing.
+async function planLatestMain(args) {
+  const unknown = args.find((a) => a.startsWith('-'));
+  if (unknown || args.length > 1) {
+    process.stderr.write(`${unknown ? `unknown option: ${unknown}` : '--plan-latest takes at most one workflow file'}\n${USAGE}`);
+    process.exitCode = 64;
     return;
   }
-  process.stdout.write(`PLAN skill-evaluator: v${version} ${short(inputs.tagCommit)} ${short(parseCaller(result.text).digest)} (nothing written)\n`);
+  const r = await planLatest(args[0] || DEFAULT_WORKFLOW);
+  for (const line of r.lines) process.stdout.write(`${line}\n`);
+  process.exitCode = r.exitCode;
 }
 
 async function moveMain(args) {
