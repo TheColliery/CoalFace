@@ -37,7 +37,7 @@ The clean `plugin/` distribution is generated from source by `node scripts/build
 <!-- version-transition: SkillSpector scan—the re-scan is meant to fire when this room's version is bumped (gated by a baseline diff), but no workflow or script in this repo wires that yet, so a re-scan is run by hand; a genuinely new attack surface is a second trigger, by hand. Record the version/score/date/commit here only after a real scan, and REPLACE this section, never append to it. -->
 ## Independent Scanning: NVIDIA SkillSpector
 
-CoalFace is evaluated against [NVIDIA SkillSpector](https://github.com/NVIDIA/skillspector), run locally through `uvx` (`uvx --from git+https://github.com/NVIDIA/skillspector.git skillspector scan <plugin> --format json`; no install), static stage only (`--no-llm`, the documented false-positive-prone baseline).
+CoalFace is evaluated against [NVIDIA SkillSpector](https://github.com/NVIDIA/skillspector), run locally through `uvx` (`uvx --from git+https://github.com/NVIDIA/skillspector.git skillspector scan <plugin> --format json --no-llm`; no install), static stage only (the documented false-positive-prone baseline).
 
 * **Scan:** 2026-12-02 (report `scanned_at` 2026-12-02T05:41:28Z), CoalFace v0.15.21 (`plugin/`, the `v0.15.21` tag). The report names no commit. Scanner version `2.13.4`; pin `54824463814a0be01360792523ec7245a69190fc` (the analyzer's `source_revision`).
 * **Score:** 85/100 (CRITICAL static, recommendation DO_NOT_INSTALL, max issue severity HIGH). **17 findings**. The scanner's `DO_NOT_INSTALL` is its own verdict; the room's ruling is that all 17 are known false-positive families, none a defect, each reason read at its current `plugin/` line.
