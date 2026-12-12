@@ -498,3 +498,16 @@ test('30a bounce 1: skill-evaluator-pin.mjs run through a folder link (junction,
   const r = spawnSync(process.execPath, [path.join(link, 'skill-evaluator-pin.mjs')], { cwd: dir, encoding: 'utf8', timeout: 20000, env: childEnv(t) });
   assert.match(r.stdout, /^FAIL skill-evaluator pin: /m, `the checker did not run through the link (exit ${r.status}): ${r.stdout}${r.stderr}`);
 });
+
+// 52f1 F-17: the git ls-remote child of readTagCommit takes an allowlist env literal, never gitEnv() (which keeps every name that is not GIT_*,
+// the token included). This is a SOURCE witness: a live child cannot be read here without the network, so the test pins the shape that the
+// git-env census already accepts (named keys only); a mutant that restores gitEnv() or spreads the environment turns it red.
+test('52f1 F-17: the tag read child takes an allowlist env, never the house environment', () => {
+  const src = fs.readFileSync(MODULE, 'utf8');
+  const start = src.indexOf('async function readTagCommit');
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  assert.ok(start >= 0 && body.length > 0, 'readTagCommit is found');
+  assert.ok(!/gitEnv\(/.test(body), 'readTagCommit still calls gitEnv()');
+  assert.match(body, /env: \{/);
+  assert.ok(!/PIN_MOVER_TOKEN|\.\.\.process\.env/.test(body), 'the child env names the token or spreads the whole environment');
+});

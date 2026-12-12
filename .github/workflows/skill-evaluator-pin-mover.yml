@@ -1,6 +1,6 @@
 # The scheduled SkillEvaluator pin mover (47c; card BB-753; row UMB4-238). Five jobs, one station each: plan, open, evaluate, decide, merge.
-# The merge step is OFF (`if: false`, WATCHED) until the umbrella auditor answers the rows question and the arming ruling is made.
-# The pin mover token is read exactly once in this file, in the env of the open step. No other step reads it.
+# The merge step is OFF (`if: false`, WATCHED) until the umbrella auditor answers the rows question and one watched run is read.
+# The pin mover token (PIN_MOVER_TOKEN) is read exactly once in this file, in the env of the open step. The merge job reads GITHUB_TOKEN (52f1 U2-4) and holds contents write on that job alone.
 name: skill-evaluator-pin-mover
 
 on:
@@ -154,14 +154,25 @@ jobs:
     if: needs.decide.outputs.merge == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # 52f1 U2-4 (main's ruling, option 2): the merge runs with the workflow's own token, GITHUB_TOKEN, and holds contents write on this job only
+    # (docs.github.com, fine-grained PAT page: Repository permissions for "Contents": write, for PUT .../pulls/{pull_number}/merge).
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     steps:
-      # WATCHED: switched off until the umbrella auditor answers the rows question and the arming ruling is made. It carries no secret.
+      - name: Check out the repository (the merge verb is this repository's script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      # WATCHED: switched off until the umbrella auditor answers the rows question and one watched run shows GitHub accepts this merge.
       - name: Squash-merge the decided pull request
         if: false
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ needs.open.outputs.pr_number }}
           HEAD_SHA: ${{ needs.open.outputs.head_sha }}
         run: node scripts/skill-evaluator-mover.mjs merge

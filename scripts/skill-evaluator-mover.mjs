@@ -205,6 +205,9 @@ export function evidenceRows(summary, reports) {
 
   const rows = [];
   const validators = [];
+  // 52f1 U2-2: one shape row per skill and validator: the sorted key names of the result. A field the new release drops, or one the mover
+  // does not know, changes it, and decideMerge refuses before any row is counted.
+  const shapes = [];
   for (const skill of skills) {
     const report = skill && typeof skill === 'object' ? reports[skill.report_dir] : undefined;
     if (!report || typeof report !== 'object' || !Array.isArray(report.results)) return null;
@@ -212,6 +215,7 @@ export function evidenceRows(summary, reports) {
     for (const result of report.results) {
       if (!result || typeof result !== 'object' || !Array.isArray(result.findings) || !Array.isArray(result.incomplete_scans)) return null;
       const validator = result.validator;
+      shapes.push(['shape', name, validator, Object.keys(result).sort().join(',')].join('|'));
       // 47c bounce F-2: a validator is kept per skill, so a second skill's validator of the same name is a row of its own.
       if (result.skipped !== true) validators.push(`${name}|${validator}`);
       // 47c bounce F-1: the evaluator's failures outside findings. One row per counted item, keyed on the field, the skill and the validator,
@@ -226,7 +230,9 @@ export function evidenceRows(summary, reports) {
       ]) {
         if (value === undefined) continue;
         if (!Array.isArray(value) || value.some((x) => typeof x !== 'string')) { countedOk = false; break; }
-        for (let i = 0; i < value.length; i++) rows.push(['counted', field, name, validator].join('|'));
+        // 52f1 U2-1: the key is the text with every run of digits masked. A replaced finding at the same count is a new row; a moved range
+        // (the same text with other digits) is not, so the real pair stays clean.
+        for (const item of value) rows.push(['counted', field, name, validator, item.replace(/\d+/g, '#')].join('|'));
       }
       if (!countedOk) return null;
       if (result.status !== 'passed') rows.push(['status', name, validator, result.status].join('|'));
@@ -252,7 +258,7 @@ export function evidenceRows(summary, reports) {
       }
     }
   }
-  return { commit: execution.commit, image: execution.image, mode: selection.mode, rows, validators };
+  return { commit: execution.commit, image: execution.image, mode: selection.mode, rows, validators, shapes };
 }
 
 // The thin CLI: one verb per workflow step. Inputs come from the environment; each output value is checked by its pattern before it is
@@ -431,7 +437,7 @@ export async function gatherFacts({
     const bundle = readEvidence(env[dirEnv]);
     const rows = evidenceRows(bundle.summary, bundle.reports);
     if (!rows) throw new Error(`the evidence of run ${runId} cannot be read whole`);
-    return { status: run.status, conclusion: run.conclusion, commit: rows.commit, image: rows.image, mode: rows.mode, rows: rows.rows, validators: rows.validators };
+    return { status: run.status, conclusion: run.conclusion, commit: rows.commit, image: rows.image, mode: rows.mode, rows: rows.rows, validators: rows.validators, shapes: rows.shapes };
   }
   const evaluation = {
     old: await side(env.OLD_RUN_ID, 'OLD_EVIDENCE_DIR', parents[0]),
@@ -453,10 +459,18 @@ export async function gatherFacts({
   };
 }
 
-// 47c bounce F-5: a log line is one line. Every control character is escaped, so no text from a file or an answer starts a new line,
-// and a workflow command (a line that opens with ::) can only sit mid-line.
+// 47c bounce F-5: a log line is one line. Every control character is escaped, so no text from a file or an answer starts a new line.
+// 52f1 F-5 (N2): the runner reads a workflow command opener, ##[, anywhere in a line, not only at its start, so the opener is escaped too
+// (its second # becomes the escape #, which the runner does not read as the opener).
+// 52f1 U2-4, U2-5: the one sentence a verb gives when its token is empty. It names the secret and says nothing was done; no request is made.
+export function missingTokenMessage(name) {
+  return `FAIL pin mover: ${name} is missing or empty; nothing was done, and no request was made`;
+}
+
 export function oneLine(text) {
-  return String(text).replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return String(text)
+    .replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .replace(/##\[/g, '#\\u0023[');
 }
 
 export async function runCli(verb, environment, sink) {
@@ -469,7 +483,12 @@ export async function runCli(verb, environment, sink) {
     return 0;
   }
   if (verb === 'open') {
-    const api = makeApi(environment.PIN_MOVER_TOKEN || '');
+    // 52f1 U2-5: the token is looked at first, before the plan is read, so a week with no token names the secret in every case.
+    if (!environment.PIN_MOVER_TOKEN) {
+      io.log(missingTokenMessage('PIN_MOVER_TOKEN'));
+      return 1;
+    }
+    const api = makeApi(environment.PIN_MOVER_TOKEN);
     let planned;
     if (environment.PLAN_VERSION) {
       const r = await planLatest();
@@ -498,7 +517,12 @@ export async function runCli(verb, environment, sink) {
     return r.failed ? 1 : 0;
   }
   if (verb === 'merge') {
-    const r = await mergePr({ api: makeApi(environment.PIN_MOVER_TOKEN || ''), env: environment });
+    // 52f1 U2-4: the merge runs with the workflow's GITHUB_TOKEN. An empty token refuses first, before any request.
+    if (!environment.GITHUB_TOKEN) {
+      io.log(missingTokenMessage('GITHUB_TOKEN'));
+      return 1;
+    }
+    const r = await mergePr({ api: makeApi(environment.GITHUB_TOKEN), env: environment });
     io.log(`PASS skill-evaluator merge: #${r.number}`);
     return 0;
   }

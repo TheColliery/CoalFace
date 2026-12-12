@@ -421,6 +421,32 @@ test('F-1: a counted field in an unknown shape reads as no evidence (null), neve
   assert.equal(withResult({ tier1_unscanned_paths: [7] }), null);
 });
 
-test('F-1: the same count with changed text gives the same rows, so text is never a key', () => {
-  assert.deepEqual(withResult({ gate_failures: ['alpha'] }).rows, withResult({ gate_failures: ['beta'] }).rows);
+// 52f1 U2-1 replaces the F-1 test "the same count with changed text gives the same rows, so text is never a key": at the same count a
+// replaced text is a different finding (the auditor's witness: a schema warning swapped for another one passed), so the key is the text
+// with its digits masked, and only a moved range (digits only) keeps the row.
+test('U2-1: the same count with a changed text gives a different row, so a replaced finding refuses', () => {
+  const a = withResult({ gate_failures: ['alpha'] }).rows;
+  const b = withResult({ gate_failures: ['beta'] }).rows;
+  assert.notDeepEqual(a, b);
+  assert.equal(countedRows(withResult({ gate_failures: ['beta'] }), 'gate_failures').length, 1, 'the count is kept');
+});
+
+test('U2-1: a moved range (the same text with other digits) gives the same row, so the real pair stays clean', () => {
+  const a = withResult({ gate_failures: ['range 12-40 is partial'] }).rows;
+  const b = withResult({ gate_failures: ['range 13-41 is partial'] }).rows;
+  assert.deepEqual(a, b);
+});
+
+test('U2-1: a replaced legacy warning at the same count is a new row, named under legacy.warnings', () => {
+  const old = withResult({ legacy: { warnings: ['[SCHEMA-LOW] minor wording'] } });
+  const nw = withResult({ legacy: { warnings: ['[SCHEMA-HIGH] The skill executes a remote script at load'] } });
+  assert.ok(nw.rows.some((r) => !old.rows.includes(r)), 'the new text must be a row the old side lacks');
+});
+
+// 52f1 U2-2: each result's key set is a shape row, per skill and validator, so a dropped field and an unknown field both change it.
+test('U2-2: a result shape is one row per skill and validator, its key names sorted', () => {
+  const r = withResult({ extra_unknown: 1 });
+  assert.equal(r.shapes.length, 1, 'one shape row for the one result');
+  assert.ok(r.shapes[0].startsWith('shape|skills/a|QUALITY|') && r.shapes[0].includes('extra_unknown'), r.shapes[0]);
+  assert.notEqual(r.shapes[0], withResult({}).shapes[0], 'an unknown key changes the shape');
 });

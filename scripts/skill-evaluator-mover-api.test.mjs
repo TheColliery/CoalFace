@@ -1,7 +1,7 @@
 // The mover's verbs (47c wave 2): every call goes through an injected api fake, so there is no network and no real sleep.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeApi, openPin, evaluateRuns, decideRun, mergePr } from './skill-evaluator-mover.mjs';
+import { makeApi, openPin, evaluateRuns, decideRun, mergePr, runCli } from './skill-evaluator-mover.mjs';
 
 // A stand-in value, assembled at runtime so the file holds no secret-shaped literal; the tests only check that it never leaks.
 const TOKEN = ['fake', 'token', 'value', '0001'].join('-');
@@ -203,8 +203,8 @@ test('decide writes merge=true once when every fact holds', async () => {
     release: { draft: false, prerelease: false, published_at: '2026-12-01T00:00:00Z' }, bundleOk: true,
     requiredChecks: ['gate'], checks: [{ name: 'gate', status: 'completed', conclusion: 'success', headSha: HEAD, event: 'pull_request', runStatus: 'completed', runConclusion: 'success', runHeadSha: HEAD }],
     evaluation: {
-      old: { status: 'completed', conclusion: 'failure', commit: MAIN, image: 'old-img', mode: 'all', rows: ['r'], validators: ['v'] },
-      new: { status: 'completed', conclusion: 'failure', commit: HEAD, image: 'new-img', mode: 'all', rows: ['r'], validators: ['v'] },
+      old: { status: 'completed', conclusion: 'failure', commit: MAIN, image: 'old-img', mode: 'all', rows: ['r'], validators: ['v'], shapes: ['s'] },
+      new: { status: 'completed', conclusion: 'failure', commit: HEAD, image: 'new-img', mode: 'all', rows: ['r'], validators: ['v'], shapes: ['s'] },
     },
     pr: { state: 'open', headRef: BR, headSha: HEAD, headRepo: REPO, parents: [MAIN], baseRef: 'main', author: 'HetCreep', body: 'skill-evaluator-pin-mover: v1.4.0\n', files: [WF] },
     expected: { headRef: BR, repo: REPO, author: 'HetCreep', marker: 'skill-evaluator-pin-mover: v1.4.0', oldImage: 'old-img', newImage: 'new-img' },
@@ -281,4 +281,81 @@ test('a kill after the branch ref, before the pull request, is resumed by openin
     `GET /repos/${REPO}/contents/${WF}`,
     `POST /repos/${REPO}/pulls`,
   ]);
+});
+
+// 52f1 U2-4, U2-5 and F-7. The stubs replace the global fetch (the default of makeApi and planLatest), so a red run makes no network call.
+function stubFetch(calls, answer) {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push(`${init && init.method ? init.method : 'GET'} ${url}`);
+    return answer(url, init);
+  };
+  return () => { globalThis.fetch = previous; };
+}
+
+test('U2-4: the merge verb refuses first when GITHUB_TOKEN is empty, names it, and makes no request', async () => {
+  const calls = [];
+  const restore = stubFetch(calls, async () => new Response('{}', { status: 200 }));
+  try {
+    const lines = [];
+    const code = await runCli('merge', { GITHUB_TOKEN: '', PR_NUMBER: '42', HEAD_SHA: HEAD, GITHUB_REPOSITORY: REPO }, { log: (l) => lines.push(l), writeOutput: () => {} });
+    assert.equal(code, 1);
+    assert.ok(lines.some((l) => l.includes('GITHUB_TOKEN')), lines.join('\n'));
+    assert.deepEqual(calls, []);
+  } finally {
+    restore();
+  }
+});
+
+test('U2-5: open with no token names the secret before it reads the plan, and makes no request', async () => {
+  const calls = [];
+  const restore = stubFetch(calls, async () => { throw new Error('offline'); });
+  try {
+    const lines = [];
+    const code = await runCli('open', { PLAN_VERSION: '1.4.1' }, { log: (l) => lines.push(l), writeOutput: () => {} });
+    assert.equal(code, 1);
+    assert.ok(lines.some((l) => l.includes('PIN_MOVER_TOKEN')), lines.join('\n'));
+    assert.deepEqual(calls, []);
+  } finally {
+    restore();
+  }
+});
+
+test('F-7: the request bodies of a fresh open are the blob, the base tree, the one parent, the ref and the marker', async () => {
+  const bodies = {};
+  const { api } = fakeApi([
+    [is('GET', `/repos/${REPO}/pulls?`), []],
+    [is('GET', `/repos/${REPO}/git/ref/heads/${BR}`), notFound()],
+    [is('GET', `/repos/${REPO}/git/ref/heads/main`), refOf(MAIN)],
+    [is('GET', `/repos/${REPO}/git/commits/${MAIN}`), { tree: { sha: '9'.repeat(40) } }],
+    [is('POST', `/repos/${REPO}/git/blobs`), (b) => { bodies.blob = b; return { sha: '8'.repeat(40) }; }],
+    [is('POST', `/repos/${REPO}/git/trees`), (b) => { bodies.tree = b; return { sha: '7'.repeat(40) }; }],
+    [is('POST', `/repos/${REPO}/git/commits`), (b) => { bodies.commit = b; return { sha: '6'.repeat(40) }; }],
+    [is('POST', `/repos/${REPO}/git/refs`), (b) => { bodies.ref = b; return {}; }],
+    [is('POST', `/repos/${REPO}/pulls`), (b) => { bodies.pr = b; return { number: 7, head: { sha: HEAD } }; }],
+  ]);
+  await openPin({ api, env: env(), planned: PLANNED });
+  assert.deepEqual(bodies.blob, { content: PLANNED.text, encoding: 'utf-8' });
+  assert.equal(bodies.tree.base_tree, '9'.repeat(40), 'the tree is built on main\'s own tree');
+  assert.deepEqual(bodies.tree.tree, [{ path: WF, mode: '100644', type: 'blob', sha: '8'.repeat(40) }]);
+  assert.deepEqual(bodies.commit.parents, [MAIN], 'one parent: main');
+  assert.equal(bodies.commit.tree, '7'.repeat(40));
+  assert.ok(bodies.commit.message.includes('skill-evaluator-pin-mover'), 'the commit carries the marker');
+  assert.equal(bodies.ref.ref, `refs/heads/${BR}`);
+  assert.equal(bodies.ref.sha, '6'.repeat(40), 'the ref points at the new commit');
+  assert.equal(bodies.pr.head, BR);
+  assert.equal(bodies.pr.base, 'main');
+  assert.ok(bodies.pr.body.includes('skill-evaluator-pin-mover: v1.4.0'), 'the pull request body carries the marker');
+});
+
+test('F-7: the token never reaches an error message, through the real makeApi', async () => {
+  const api = makeApi(TOKEN, {
+    fetchImpl: async () => new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 }),
+    sleep: async () => {},
+  });
+  await assert.rejects(api('POST', `/repos/${REPO}/git/blobs`, { content: 'x' }), (e) => {
+    assert.equal(e.status, 401);
+    assert.ok(!String(e.message).includes(TOKEN), 'the token is in no message');
+    return true;
+  });
 });

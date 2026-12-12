@@ -15,6 +15,7 @@ const HEAD = 'b'.repeat(40);
 const OLD_IMG = 'ghcr.io/nvidia/skillevaluator-tier1@sha256:459f7ab610d3c8a5afff5a3a602ae432fb5644e65a7e3c9a9ca9f89cff723399';
 const NEW_IMG = 'ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674';
 const ROW = 'finding|coalface|QUALITY|QUALITY|info|check|SKILL.md|1';
+const SHAPE = 'shape|skills/coalface|QUALITY|completeness,findings,incomplete_scans,legacy,results';
 
 // One check run at the head, every condition holding. `over` changes fields for one test.
 const run = (name, over = {}) => ({
@@ -33,8 +34,8 @@ function base() {
     requiredChecks: ['gate', 'verify'],
     checks: [run('gate'), run('verify')],
     evaluation: {
-      old: { status: 'completed', conclusion: 'failure', commit: OLD, image: OLD_IMG, mode: 'all', rows: [ROW], validators: ['Schema', 'QUALITY'] },
-      new: { status: 'completed', conclusion: 'failure', commit: HEAD, image: NEW_IMG, mode: 'all', rows: [ROW], validators: ['Schema', 'QUALITY'] },
+      old: { status: 'completed', conclusion: 'failure', commit: OLD, image: OLD_IMG, mode: 'all', rows: [ROW], validators: ['Schema', 'QUALITY'], shapes: [SHAPE] },
+      new: { status: 'completed', conclusion: 'failure', commit: HEAD, image: NEW_IMG, mode: 'all', rows: [ROW], validators: ['Schema', 'QUALITY'], shapes: [SHAPE] },
     },
     pr: { state: 'open', headRef: HEAD_REF, headSha: HEAD, headRepo: REPO, parents: [OLD], baseRef: 'main', author: 'HetCreep', body: `${MARKER}\n`, files: [WF] },
     expected: { headRef: HEAD_REF, repo: REPO, author: 'HetCreep', marker: MARKER, oldImage: OLD_IMG, newImage: NEW_IMG },
@@ -143,4 +144,31 @@ test('input that is missing or the wrong type refuses and never throws', () => {
     assert.equal(r.merge, false, `merged on ${JSON.stringify(input)}`);
     assert.ok(r.reasons.length > 0);
   }
+});
+
+// 52f1 U2-2: the two evaluations must report the same result shape (the same key set) per skill and validator. A field the new release
+// drops, or a field the mover does not know, is refused before any row is counted.
+test('U2-2: a result shape the new evaluation dropped is refused, named', () => {
+  const input = base();
+  input.evaluation.new.shapes = [];
+  const r = decideMerge(input);
+  assert.equal(r.merge, false);
+  assert.ok(r.reasons.some((x) => /replaced pin had is not in the new evaluation: shape\|skills\/coalface\|QUALITY/.test(x)), JSON.stringify(r.reasons));
+});
+
+test('U2-2: a result shape the new evaluation carries and the replaced pin lacks is refused, named', () => {
+  const input = base();
+  input.evaluation.new.shapes = [SHAPE, 'shape|skills/coalface|QUALITY|completeness,findings,incomplete_scans,legacy,results,zzz_new_field'];
+  const r = decideMerge(input);
+  assert.equal(r.merge, false);
+  assert.ok(r.reasons.some((x) => /new evaluation has is not in the replaced pin's: shape\|skills\/coalface\|QUALITY\|.*zzz_new_field/.test(x)), JSON.stringify(r.reasons));
+});
+
+// 52f1 U2-3: a replaced pin that concluded success and a new pin that concluded failure is a worse outcome, refused even when the rows are equal.
+test('U2-3: the replaced pin concluded success and the new one failure, rows equal: refused', () => {
+  const input = base();
+  input.evaluation.old.conclusion = 'success';
+  const r = decideMerge(input);
+  assert.equal(r.merge, false);
+  assert.ok(r.reasons.some((x) => /new evaluation concluded failure where the replaced pin concluded success/.test(x)), JSON.stringify(r.reasons));
 });

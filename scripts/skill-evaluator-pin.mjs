@@ -311,6 +311,19 @@ export function decideMerge(input) {
       if (extra > 0) reasons.push(`the new evaluation raises a new row the replaced pin does not raise (${extra} more): ${key}`);
     }
   }
+  // 52f1 U2-3: a replaced pin that concluded success and a new pin that concluded failure is a worse outcome, whatever the rows say.
+  if (old && nw && old.conclusion === 'success' && nw.conclusion === 'failure') {
+    reasons.push('the new evaluation concluded failure where the replaced pin concluded success (fail closed)');
+  }
+  // 52f1 U2-2: the two evaluations must report the same result shape per skill and validator; a shape the other side lacks is refused by name.
+  if (old && nw && (!Array.isArray(old.shapes) || !Array.isArray(nw.shapes))) {
+    reasons.push('the result shapes are not readable as arrays on both sides (fail closed)');
+  } else if (old && nw) {
+    const oldShapes = new Set(old.shapes);
+    const newShapes = new Set(nw.shapes);
+    for (const s of oldShapes) if (!newShapes.has(s)) reasons.push(`a result shape the replaced pin had is not in the new evaluation: ${s}`);
+    for (const s of newShapes) if (!oldShapes.has(s)) reasons.push(`a result shape the new evaluation has is not in the replaced pin's: ${s}`);
+  }
   if (old && nw && Array.isArray(old.validators) && Array.isArray(nw.validators)) {
     for (const v of old.validators) {
       if (!nw.validators.includes(v)) reasons.push(`validator ${v} ran on the replaced pin and not on the new one`);
@@ -363,12 +376,13 @@ function insideCooldown(release, now, cooldownDays) {
 
 async function readTagCommit(version) {
   try {
-    // 30a class (ii): the lib loads inside the try that consumes it (node/runtime.md section 1). A load failure reads as the fail-closed tag line below.
-    const { gitEnv } = await import('./lib/git-env.mjs');
+    // 52f1 F-17: the child reads a public tag and needs no house environment. An allowlist of the names git needs, written here as named
+    // keys, so the token (and every other name) never reaches it. The shared helper of the real-repo reads is not used: it keeps every name
+    // that is not a GIT_ one.
     const out = execFileSync('git', ['ls-remote', `https://github.com/${REPO}`, `refs/tags/v${version}`, `refs/tags/v${version}^{}`], {
       encoding: 'utf8',
       timeout: TIMEOUT_MS,
-      env: gitEnv(),
+      env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, TEMP: process.env.TEMP, TMP: process.env.TMP, LC_ALL: 'C', LANGUAGE: 'C', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' },
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const rows = out.split(/\r?\n/).filter(Boolean).map((line) => line.split('\t'));

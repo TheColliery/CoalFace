@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evidenceRows } from './skill-evaluator-mover.mjs';
+import { spawnSync } from 'node:child_process';
+import { evidenceRows, oneLine, runCli } from './skill-evaluator-mover.mjs';
+
+const MOVER_CLI = fileURLToPath(new URL('./skill-evaluator-mover.mjs', import.meta.url));
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const IMAGE = 'ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674';
@@ -133,21 +136,24 @@ test('the token is named exactly once in the file, in the env of the open job', 
   assert.match(JOBS.open, /PIN_MOVER_TOKEN: \$\{\{ secrets\.PIN_MOVER_TOKEN \}\}/);
 });
 
-test('no job other than open reads the token, and merge reads no secret at all', () => {
+// 52f1 U2-4 (main's ruling: option 2, the merge uses GITHUB_TOKEN): "merge reads no secret" is replaced by "merge reads only GITHUB_TOKEN".
+test('no job other than open reads PIN_MOVER_TOKEN, and merge reads only GITHUB_TOKEN', () => {
   for (const name of Object.keys(JOBS)) {
     if (name !== 'open') assert.ok(!JOBS[name].includes('PIN_MOVER_TOKEN'), name);
   }
-  assert.ok(!JOBS.merge.includes('secrets.'));
+  assert.deepEqual([...new Set([...JOBS.merge.matchAll(/secrets\.([A-Za-z_]+)/g)].map((m) => m[1]))], ['GITHUB_TOKEN']);
 });
 
 test('the merge job waits on decide having written merge=true', () => {
   assert.match(JOBS.merge, /if: needs\.decide\.outputs\.merge == 'true'/);
 });
 
-test('the one merge step is switched off with if: false', () => {
+// 52f1 U2-4: the merge job now also checks out and sets up Node, so the one step that merges is found by its command, not by its position.
+test('the one merge step (the one that runs the merge verb) is switched off with if: false', () => {
   const steps = JOBS.merge.split(/\n\s+- name:/).slice(1);
-  assert.equal(steps.length, 1);
-  assert.match(steps[0], /if: false/);
+  const merging = steps.filter((s) => /skill-evaluator-mover\.mjs merge/.test(s));
+  assert.equal(merging.length, 1);
+  assert.match(merging[0], /if: false/);
 });
 
 test('no run line interpolates an expression; values travel through env', () => {
@@ -203,7 +209,48 @@ test('only PIN_MOVER_TOKEN and GITHUB_TOKEN are named as secrets anywhere in the
   for (const name of names) assert.ok(name === 'PIN_MOVER_TOKEN' || name === 'GITHUB_TOKEN', name);
 });
 
-test('merge reads no secret and its step stays off', () => {
-  assert.ok(!JOBS.merge.includes('secrets.'));
+test('the merge step stays off (if: false) while it reads GITHUB_TOKEN', () => {
   assert.match(JOBS.merge, /if: false/);
+  assert.match(JOBS.merge, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
+});
+
+// 52f1 U2-4: the merge job needs the script (checkout and Node) and the contents write the endpoint's own permission table lists for
+// PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge (docs.github.com, fine-grained PAT page: Repository permissions for "Contents": write).
+test('52f1 U2-4: the merge job checks out, sets up Node, and holds contents write, on that job only', () => {
+  assert.match(JOBS.merge, /actions\/checkout@/);
+  assert.match(JOBS.merge, /actions\/setup-node@/);
+  assert.match(JOBS.merge, /permissions:\s*\n\s*contents: write/);
+  for (const name of Object.keys(JOBS)) {
+    if (name !== 'merge') assert.ok(!/contents: write/.test(JOBS[name]), `${name} must not hold contents write`);
+  }
+});
+
+// 52f1 F-5, the rest: the runner reads ##[ anywhere in a line, not only at its start, so a line may carry no ##[ at all.
+test('F-5: a log line never carries the runner command opener ##[, wherever it sits', () => {
+  assert.ok(!oneLine('a ##[set-output name=merge;]true').includes('##['));
+});
+
+test('F-5 (N2): a decide reason that names a check with ##[ is logged with no ##[ and no line opening with ::', async () => {
+  const lines = [];
+  await runCli('decide', { GITHUB_TOKEN: 'unused' }, {
+    log: (l) => lines.push(l),
+    writeOutput: () => {},
+    gather: async () => ({ requiredChecks: ['a ##[set-output name=merge;]true'], checks: [] }),
+  });
+  assert.ok(lines.some((l) => l.includes('a ')), lines.join('\n'));
+  for (const l of lines) {
+    assert.ok(!l.includes('##['), l);
+    assert.ok(!l.startsWith('::'), l);
+  }
+});
+
+// The top-level catch of the CLI: an unknown verb carrying a line break and a runner opener. Its one line is the only thing it writes.
+test('F-5: the top-level error line of the CLI is one safe line, with no ##[ and no line that opens with ::', () => {
+  const r = spawnSync(process.execPath, [MOVER_CLI, 'bad\n::set-output name=merge::true\n##[set-output name=x;]y'], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 1);
+  const out = `${r.stdout || ''}\n${r.stderr || ''}`;
+  for (const l of out.split(/\r?\n/)) {
+    assert.ok(!l.includes('##['), l);
+    assert.ok(!l.startsWith('::'), l);
+  }
 });
