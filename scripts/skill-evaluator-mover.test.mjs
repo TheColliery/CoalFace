@@ -9,7 +9,6 @@ import { evidenceRows, oneLine, runCli } from './skill-evaluator-mover.mjs';
 
 const MOVER_CLI = fileURLToPath(new URL('./skill-evaluator-mover.mjs', import.meta.url));
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 const IMAGE = 'ghcr.io/nvidia/skillevaluator-tier1@sha256:8302f0d2674759782bc8f59ed78ce4a1ba3de1c4bd01e3c1c17025780f92d674';
 const COMMIT = 'b'.repeat(40);
 

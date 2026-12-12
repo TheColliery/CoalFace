@@ -4,7 +4,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decideMerge } from './skill-evaluator-pin.mjs';
 
-const DAY = 86400000;
 const NOW = Date.parse('2026-12-10T00:00:00Z');
 const REPO = 'TheColliery/CoalFace';
 const HEAD_REF = 'skill-evaluator-pin/v1.4.0';

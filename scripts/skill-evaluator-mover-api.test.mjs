@@ -32,7 +32,6 @@ function fakeApi(table) {
 }
 const is = (method, prefix) => (m, r) => m === method && r.startsWith(prefix);
 const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
-const contentsMain = { sha: 'f'.repeat(40) };
 const refOf = (sha) => ({ object: { sha } });
 
 test('an absent PIN_MOVER_TOKEN refuses before any api call, and names the secret', async () => {
