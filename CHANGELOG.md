@@ -4,6 +4,21 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.15.24] - 2026-12-18
+
+Outside your home folder, a folder above counts only with a .git of yours
+
+### Security
+- Outside your home folder, a folder above the one the session started in no longer sets the project folder or its settings, unless it has a `.git` and both are yours (on Windows none counts: no owner can be read there). Affected: from 0.1.0-beta.1 through 0.15.23; fixed in 0.15.24. — test: scripts/project-walk.test.mjs, scripts/lib/project-root-owner.test.js
+  - Outside home, the config of one folder is read. The lookup starts in the folder Claude Code names as the project when the working folder is in it, else in the working folder. If that start folder has a `.git`, its config is read; if not, the config of the nearest folder above that is yours and holds a `.git` of yours; if there is none, the start folder's.
+  - On macOS and Linux, in a repository of yours outside home, a session started in a subfolder with no `.git` of its own no longer reads the subfolder's config: move it to the folder with the `.git`.
+  - If your home folder is the top folder of a disk (`/`, a drive root such as `C:\`, or the top of a network share), every folder counts as outside it.
+  - On Windows, outside home, only the start folder's config is read: start the session in the folder that holds the config.
+  - A folder with no `.git`: run `git init` in it and start the session there. On Windows `git init` alone is not enough.
+  - `scripts/configure.mjs` writes a new config in the project folder found from where you run it: run it from the folder the session started in. From a folder below, it no longer edits a config above that does not count.
+  - `skills/coalface/scripts/admission.mjs` says on stderr when it passes over a folder's config outside home (`NOT READ:`); run it from the folder the session started in.
+  - The session-start message names a folder whose config is no longer read (`NOT READ:`) and what to do.
+
 ## [0.15.23] - 2026-12-10
 
 Admission answers its own flags; the reader is spawned only from parsed values

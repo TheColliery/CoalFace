@@ -8,12 +8,11 @@
 // the default stands. A project file may only TIGHTEN: CPU max = min(global-or-default, project); mem min = max(global-or-
 // default, project). A link at the config, or at a folder above it under its level, is not read (the containment the hook
 // applies: the literal location only).
-// The walk is the hook's (hooks/coalface-conductor.js findProjectHit): nearest level first, the walk stops at home, the
-// same 1 MiB bound, the same JSONC strip and prototype guard. The agent-dir order is the hook's on Claude Code; named
-// divergence: this script cannot tell which agent runs it, so on Antigravity a project with both a .claude and an .agents
-// config reads .claude's, where the hook reads .agents'. It is FORKED here because the skill
-// folder ships without hooks/ (the claude.ai ZIP, a file-copy install). The parity test in scripts/admission.test.mjs keeps
-// both walks on one fixture table.
+// The folders come from project-walk.cjs, the one walk the hook and configure.mjs also ask. What this file keeps: the candidate list, the config readers (the pin, the bounded read, the JSONC strip) and the reader call; only the walk is shared. Inside home: the nearest level up to home;
+// outside home the one project folder (a runner-owned .git decides it). The same 1 MiB bound, JSONC strip and prototype guard as the hook.
+// The agent-dir order is the hook's on Claude Code; named divergence: this script cannot tell which agent runs it, so on Antigravity a
+// project with both a .claude and an .agents config reads .claude's, where the hook reads .agents'. The readers here are this file's own copies
+// because the skill folder ships without hooks/ (the claude.ai ZIP, a file-copy install).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +22,7 @@ import { createRequire } from 'node:module';
 import { DEFAULTS } from './machine-reading.mjs';
 
 // The one project walk (project-walk.cjs), the same one the conductor hook and configure.mjs ask.
-const { projectLevels } = createRequire(import.meta.url)('./project-walk.cjs');
+const { projectLevels, notReadLine } = createRequire(import.meta.url)('./project-walk.cjs');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const READER = path.join(HERE, 'machine-reading.mjs');
@@ -97,10 +96,6 @@ function readConfig(file, pin) {
     }
     return parseJsonc(text);
   } catch { return null; }
-}
-
-function physical(p) {
-  try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
 }
 
 // The candidate list for one level, the conductor's order: canonical per agent dir, nested legacy per agent dir, root legacy.
@@ -207,6 +202,8 @@ function main(argv) {
     process.exitCode = EXIT_USAGE;
     return;
   }
+  const line = notReadLine({ cwd: process.cwd(), home: os.homedir(), projectDir: process.env.CLAUDE_PROJECT_DIR, hasConfig: (dir) => candidatesFor(dir).some((c) => fs.existsSync(c)) });
+  if (line) process.stderr.write(`admission: ${line}\n`); // the project config this run does not read: say so; stdout and the exit code are unchanged
   const r = spawnSync(process.execPath, parsed.args, {
     encoding: 'utf8', timeout: READER_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });

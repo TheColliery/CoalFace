@@ -56,7 +56,7 @@ const TESTS = [
   // CWK-174: the house secret scan, adopted byte-identical from .github's templates/published-code/.
   'scripts/secret-scan.test.mjs',
   'scripts/secret-gate.test.mjs',
-  // 57f3-b: the project walk (one rule for the hook, the engine and configure.mjs), its cells, and the owner reads the walk's copy of project-root carries.
+  // The project walk (one rule for the hook, the engine and configure.mjs), its cells, and the owner reads the walk's copy of project-root carries.
   'scripts/project-walk.test.mjs',
   'scripts/lib/project-root-owner.test.js',
   // 29il: the SkillEvaluator pin check (the caller's uses: commit and image digest against the release it names); a room tool, not canon.

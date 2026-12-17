@@ -52,7 +52,7 @@ CoalFace is **cross-agent**—the contract runs on any platform with concurrent 
 |---|---|
 | `skills/coalface/SKILL.md` | The resident fan-out contract (scout → partition → waves → QC → single-writer apply → receipt). |
 | `skills/coalface/references/` | On-demand depth: `contract-template.md` (the 8-point worker contract) · `taxonomy.md` (per-domain units/invariants/gates) · `receipt.md` (receipt + heads-up formats) · `admission-control.md` (the MACHINE bound derivation) · `workflow-engine.md` (Workflow-tool wave/AIMD notes). |
-| `hooks/coalface-conductor.js` · `hooks/ag-conductor.js` · `hooks/hooks.json` | Phoenix-pure SessionStart conductor (Claude Code), the Antigravity PreInvocation adapter, + the wiring both share. |
+| `hooks/coalface-conductor.js` · `hooks/ag-conductor.js` · `hooks/hooks.json` | Phoenix-pure SessionStart conductor (Claude Code), the Antigravity PreInvocation adapter, + the wiring both share. `hooks/project-root.cjs` (a byte-for-byte copy of CoalHearth's `lib/project-root.js`, never edited here) and `hooks/project-walk.cjs`; `skills/coalface/scripts/` holds the same two. |
 | `commands/` | `update.md` (the `/coalface:update` self-update procedure—agent-side, the hook only schedules) · `stats.md` (the `/coalface:stats` measurement command, one of the flock's 5 Standard Systems). |
 | `scripts/` | The three gates are listed under **Developing & Testing** above; `configure.mjs` is the settings CLI (`--help` for its own reference). `lib/` holds the shared core logic each of those consumes—most modules have a `.test.mjs` beside them (`ls scripts/lib/` for the current set); a few are tested from `scripts/` (`machine-reading`, `front-door-links`). |
 | `plugin/` | Generated Claude Code plugin distribution—never hand-edit. |

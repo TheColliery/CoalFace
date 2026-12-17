@@ -209,17 +209,9 @@ function strayPathsFor(dir, ownAgentDir) {
   ];
 }
 
-// Walk UP from cwd (a hook cwd may be a SUBDIR, not the project root — Phoenix #10),
-// checking the full candidate list (canonical -> nested legacy -> root legacy, own agent
-// dir first inside each tier) AT EACH LEVEL before moving to the parent — so a new-shape
-// config one level down always wins over a legacy config further up, matching the
-// pre-migration nearest-wins behavior. STOP at the home dir: its config is the GLOBAL
-// (read separately from ~/.claude/), and nothing above home is "this project" (also keeps
-// a hermetic test sandboxed under the real home from leaking upward — the CoalBoard
-// v1.5.1 lesson). ownAgentDir: the executing agent's own identity ('claude' for the CC
-// hook, 'agents' for the Antigravity adapter) — undefined falls back to the fixed order
-// alone (defensive; every real caller in this file passes one explicitly).
-// Returns { file, legacy, strays }: `strays` is filled ONLY when probeStrays is true and
+// The folders a config is read from come from project-walk.cjs: inside home, the start folder and each parent up to home, nearest first; outside home, the one project
+// folder (a .git decides it). Each level checks its candidates in order (canonical, nested legacy, root legacy; own agent dir first), and the first file wins.
+// Returns { file, legacy, dir, strays, root, outside }: `strays` is filled ONLY when probeStrays is true and
 // only for levels the walk actually reads (the winning level included, nothing above it),
 // so a caller that does not report (findProjectHit, the configure.mjs write path) pays
 // nothing for the probe (Phoenix #3: the probe is 7 existsSync per visited level).
@@ -227,7 +219,7 @@ function strayPathsFor(dir, ownAgentDir) {
 function walkProject(ownAgentDir, probeStrays) {
   const out = { file: null, legacy: false, strays: [], dir: null, root: null, outside: false }; // dir: the level the winning file sits at (the pin containedProjectFile checks against)
   try {
-    const { projectLevels } = require('../skills/coalface/scripts/project-walk.cjs');
+    const { projectLevels } = require('./project-walk.cjs');
     const walk = projectLevels({ cwd: process.cwd(), home: os.homedir(), projectDir: process.env.CLAUDE_PROJECT_DIR });
     out.root = walk.root;
     out.outside = walk.outside;
@@ -330,6 +322,22 @@ const SAFER_ENUM = {
 // and updateDue()'s own hardcoded fallbacks below.
 const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 
+// The NOT READ notice: when the project folder is now another folder than the rule before this version would have read, one line names the folder
+// that was passed over. Three forms: a .git the runner cannot confirm as its own; a .git that is its own but is not the project folder; no .git at all.
+function notReadNotice(ownAgentDir) {
+  try {
+    const { notReadLine } = require('./project-walk.cjs');
+    return notReadLine({
+      cwd: process.cwd(),
+      home: os.homedir(),
+      projectDir: process.env.CLAUDE_PROJECT_DIR,
+      hasConfig: (dir) => candidatesFor(dir, ownAgentDir).some((c) => fs.existsSync(c.file)),
+      canonical: CANONICAL_PATH,
+    });
+  } catch { return null; }
+}
+
+
 // ownAgentDir: which agent is executing right now ('claude' from the CC hook's own main()
 // below, 'agents' from hooks/ag-conductor.js) -- see walkProject. The GLOBAL config
 // home (~/.claude/.coalface.json) is UNCHANGED by this pass -- a scoping decision, not a
@@ -349,26 +357,6 @@ const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 // `probeStrays` false = the read-only shape (readCfg): no probe, no notices, byte-
 // identical to the read cost from before the stray-file probe existed -- the UNREADABLE check below costs nothing
 // extra either (it reads the SAME caught error's own `.code`, no new stat).
-// The NOT READ notice (57f3-b): when the project folder is now another folder than the rule before this version would have read, one line names the folder
-// that was passed over. Three forms: a .git the runner cannot confirm as its own; a .git that is its own but is not the project folder; no .git at all.
-function notReadNotice(ownAgentDir, root) {
-  try {
-    const { oldRoot } = require('../skills/coalface/scripts/project-walk.cjs');
-    const { ownedByRunner } = require('../skills/coalface/scripts/project-root.cjs');
-    const home = os.homedir();
-    const old = oldRoot({ cwd: process.cwd(), home, hasConfig: (dir) => candidatesFor(dir, ownAgentDir).some((c) => fs.existsSync(c.file)) });
-    if (!old || physical(old) === physical(root)) return null;
-    const oldGit = path.join(old, '.git');
-    if (fs.existsSync(oldGit)) {
-      if (!ownedByRunner(old, oldGit)) return `NOT READ: ${old} has a .git but could not be confirmed as yours, so no config is read from it; the project folder is now ${root}. If ${old} is your project, start the session in it.`;
-      return `NOT READ: ${old} is not the project folder, so no config is read from it; the project folder is now ${root}. If ${old} is your project, start the session in it.`;
-    }
-    const topOfDisk = path.dirname(physical(home)) === physical(home);
-    const where = topOfDisk ? 'is not counted as inside your home folder, which is the top folder of the disk' : 'is outside your home folder';
-    return `NOT READ: ${old} ${where}, so a config file there no longer marks the project; the project folder is now ${root}. If ${old} is your project, run git init in it and start the session there: its config then counts again. Otherwise put the config at ${CANONICAL_PATH} in the project folder.`;
-  } catch { return null; }
-}
-
 function loadCfg(ownAgentDir, probeStrays) {
   let globalCfg = {};
   let projectCfg = {};
@@ -393,7 +381,7 @@ function loadCfg(ownAgentDir, probeStrays) {
   if (hit.file && hit.legacy) notices.push(`LEGACY: ${hit.file} is a legacy config path; canonical = ${CANONICAL_PATH}`);
   for (const s of hit.strays) notices.push(`IGNORED: ${s} is not a config path; canonical = ${CANONICAL_PATH}`);
   if (probeStrays && hit.outside && hit.root) {
-    const named = notReadNotice(ownAgentDir, hit.root);
+    const named = notReadNotice(ownAgentDir);
     if (named) notices.unshift(named); // the first line of the notices
   }
   const out = { ...globalCfg, ...projectCfg }; // project overlays global per key

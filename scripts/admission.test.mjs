@@ -124,7 +124,7 @@ test('the engine runs from a folder whose path has a space, reading its reader b
   fs.mkdirSync(spaced);
   fs.copyFileSync(engine, path.join(spaced, 'admission.mjs'));
   fs.copyFileSync(reader, path.join(spaced, 'machine-reading.mjs'));
-  for (const cjs of ['project-root.cjs', 'project-walk.cjs']) fs.copyFileSync(path.join(skill, cjs), path.join(spaced, cjs)); // 57f3-b: the engine loads the walk beside itself
+  for (const cjs of ['project-root.cjs', 'project-walk.cjs']) fs.copyFileSync(path.join(skill, cjs), path.join(spaced, cjs)); // the engine loads the walk beside itself
   const r = spawnSync(process.execPath, [path.join(spaced, 'admission.mjs'), '--json'], {
     cwd: s.proj, env: envFor(s.home), encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS, windowsHide: true,
   });
@@ -156,7 +156,7 @@ test('the engine runs through a linked install and prints a reading', (t) => {
   fs.mkdirSync(real);
   fs.copyFileSync(engine, path.join(real, 'admission.mjs'));
   fs.copyFileSync(reader, path.join(real, 'machine-reading.mjs'));
-  for (const cjs of ['project-root.cjs', 'project-walk.cjs']) fs.copyFileSync(path.join(skill, cjs), path.join(real, cjs)); // 57f3-b: the engine loads the walk beside itself
+  for (const cjs of ['project-root.cjs', 'project-walk.cjs']) fs.copyFileSync(path.join(skill, cjs), path.join(real, cjs)); // the engine loads the walk beside itself
   const link = path.join(s.root, 'link');
   try { fs.symlinkSync(real, link, 'junction'); } catch { t.skip('a directory link cannot be made here (capability probe)'); return; }
   const r = spawnSync(process.execPath, [path.join(link, 'admission.mjs'), '--json'], {
