@@ -223,22 +223,21 @@ function strayPathsFor(dir, ownAgentDir) {
 // only for levels the walk actually reads (the winning level included, nothing above it),
 // so a caller that does not report (findProjectHit, the configure.mjs write path) pays
 // nothing for the probe (Phoenix #3: the probe is 7 existsSync per visited level).
+// The folders come from project-walk.cjs (the one walk the engine and configure.mjs also ask); `root` is where a new config is written, `outside` says the start is outside home.
 function walkProject(ownAgentDir, probeStrays) {
-  const out = { file: null, legacy: false, strays: [], dir: null }; // dir: the level the winning file sits at (the pin containedProjectFile checks against)
+  const out = { file: null, legacy: false, strays: [], dir: null, root: null, outside: false }; // dir: the level the winning file sits at (the pin containedProjectFile checks against)
   try {
-    const home = physical(os.homedir());
-    let dir = physical(process.cwd());
-    for (let i = 0; i < 40; i++) {
-      if (dir === home) break;
+    const { projectLevels } = require('../skills/coalface/scripts/project-walk.cjs');
+    const walk = projectLevels({ cwd: process.cwd(), home: os.homedir(), projectDir: process.env.CLAUDE_PROJECT_DIR });
+    out.root = walk.root;
+    out.outside = walk.outside;
+    for (const dir of walk.levels) {
       if (probeStrays) {
         for (const s of strayPathsFor(dir, ownAgentDir)) if (fs.existsSync(s)) out.strays.push(s);
       }
       for (const c of candidatesFor(dir, ownAgentDir)) {
         if (fs.existsSync(c.file)) { out.file = c.file; out.legacy = c.legacy; out.dir = dir; return out; }
       }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
     }
   } catch {}
   return out;
@@ -350,6 +349,26 @@ const SAFER_ENUM_DEFAULT = { coalfaceMode: 'auto', updateMode: 'ask' };
 // `probeStrays` false = the read-only shape (readCfg): no probe, no notices, byte-
 // identical to the read cost from before the stray-file probe existed -- the UNREADABLE check below costs nothing
 // extra either (it reads the SAME caught error's own `.code`, no new stat).
+// The NOT READ notice (57f3-b): when the project folder is now another folder than the rule before this version would have read, one line names the folder
+// that was passed over. Three forms: a .git the runner cannot confirm as its own; a .git that is its own but is not the project folder; no .git at all.
+function notReadNotice(ownAgentDir, root) {
+  try {
+    const { oldRoot } = require('../skills/coalface/scripts/project-walk.cjs');
+    const { ownedByRunner } = require('../skills/coalface/scripts/project-root.cjs');
+    const home = os.homedir();
+    const old = oldRoot({ cwd: process.cwd(), home, hasConfig: (dir) => candidatesFor(dir, ownAgentDir).some((c) => fs.existsSync(c.file)) });
+    if (!old || physical(old) === physical(root)) return null;
+    const oldGit = path.join(old, '.git');
+    if (fs.existsSync(oldGit)) {
+      if (!ownedByRunner(old, oldGit)) return `NOT READ: ${old} has a .git but could not be confirmed as yours, so no config is read from it; the project folder is now ${root}. If ${old} is your project, start the session in it.`;
+      return `NOT READ: ${old} is not the project folder, so no config is read from it; the project folder is now ${root}. If ${old} is your project, start the session in it.`;
+    }
+    const topOfDisk = path.dirname(physical(home)) === physical(home);
+    const where = topOfDisk ? 'is not counted as inside your home folder, which is the top folder of the disk' : 'is outside your home folder';
+    return `NOT READ: ${old} ${where}, so a config file there no longer marks the project; the project folder is now ${root}. If ${old} is your project, run git init in it and start the session there: its config then counts again. Otherwise put the config at ${CANONICAL_PATH} in the project folder.`;
+  } catch { return null; }
+}
+
 function loadCfg(ownAgentDir, probeStrays) {
   let globalCfg = {};
   let projectCfg = {};
@@ -373,6 +392,10 @@ function loadCfg(ownAgentDir, probeStrays) {
   } catch {}
   if (hit.file && hit.legacy) notices.push(`LEGACY: ${hit.file} is a legacy config path; canonical = ${CANONICAL_PATH}`);
   for (const s of hit.strays) notices.push(`IGNORED: ${s} is not a config path; canonical = ${CANONICAL_PATH}`);
+  if (probeStrays && hit.outside && hit.root) {
+    const named = notReadNotice(ownAgentDir, hit.root);
+    if (named) notices.unshift(named); // the first line of the notices
+  }
   const out = { ...globalCfg, ...projectCfg }; // project overlays global per key
   for (const [key, order] of Object.entries(SAFER_ENUM)) {
     if (projectCfg[key] === undefined) continue; // no project override attempted -> nothing to clamp

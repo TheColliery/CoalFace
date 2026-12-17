@@ -15,17 +15,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const configurePath = path.join(repo, 'scripts', 'configure.mjs');
 
-function run(args, { cwd, home }) {
+function run(args, { cwd, home, env = {} }) {
   return spawnSync(process.execPath, [configurePath, ...args], {
     encoding: 'utf8',
     cwd,
-    env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: home, TMP: home, TMPDIR: home },
+    env: { ...process.env, HOME: home, USERPROFILE: home, TEMP: home, TMP: home, TMPDIR: home, ...env },
   });
+}
+
+// 57f3-b: a folder above the start folder is the project only when a .git in it is the runner's. The two parent-folder cases below mark
+// their project with a .git and stand the owner read in for it (owner-stand-in.cjs, the same preload the walk's own cells use).
+const ownerStandIn = createRequire(import.meta.url)('./lib/owner-stand-in.cjs');
+function ownedParentEnv(home) {
+  return { NODE_OPTIONS: [process.env.NODE_OPTIONS, ownerStandIn.preloadOptions(home, { runner: 1000 })].filter(Boolean).join(' ') };
 }
 
 function sandbox() {
@@ -309,8 +317,9 @@ test('E2-4 configure: the config found at a PARENT folder sits behind a link out
   fs.mkdirSync(sub);
   fs.mkdirSync(path.join(outside, 'coal'));
   fs.writeFileSync(path.join(outside, 'coal', 'coalface.json'), JSON.stringify({ bandwidth: 10 }));
+  fs.mkdirSync(path.join(project, '.git')); // 57f3-b: the parent is the project only with a .git the runner owns
   if (!tryLinkCfg(t, outside, path.join(project, '.claude'), 'junction')) return;
-  const r = run(['--bandwidth', '40'], { cwd: sub, home });
+  const r = run(['--bandwidth', '40'], { cwd: sub, home, env: ownedParentEnv(home) });
   assertRefusedWrite(r, path.join(fs.realpathSync.native(project), '.claude', 'coal', 'coalface.json'), 'a parent level link');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(outside, 'coal', 'coalface.json'), 'utf8')), { bandwidth: 10 }, 'the file outside the project was rewritten');
 });
@@ -381,9 +390,10 @@ test('a LEGACY .coalface.json found in a PARENT folder is migrated at the parent
   t.after(() => { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(project, { recursive: true, force: true }); });
   const legacy = path.join(project, '.coalface.json');
   fs.writeFileSync(legacy, JSON.stringify({ bandwidth: 10 }) + '\n');
+  fs.mkdirSync(path.join(project, '.git')); // 57f3-b: the parent is the project only with a .git the runner owns
   const sub = path.join(project, 'sub');
   fs.mkdirSync(sub);
-  const r = run(['--autoFanoutFloor', '8'], { cwd: sub, home });
+  const r = run(['--autoFanoutFloor', '8'], { cwd: sub, home, env: ownedParentEnv(home) });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Migrated the project config/);
   assert.equal(fs.existsSync(legacy), false, 'the parent legacy file is removed after the migration write');

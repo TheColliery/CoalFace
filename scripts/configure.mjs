@@ -150,7 +150,7 @@ async function main() {
   // a mere read; this is a CLI script the user/agent explicitly runs).
   const writePath = isGlobal
     ? globalPath
-    : readPath === null ? ownDirDefault(cwd, AGENT_DIR_ORDER) : readIsLegacy ? ownDirDefault(hit.dir, AGENT_DIR_ORDER) : readPath;
+    : readPath === null ? ownDirDefault(hit.root, AGENT_DIR_ORDER) : readIsLegacy ? ownDirDefault(hit.dir, AGENT_DIR_ORDER) : readPath;
 
   // 14a unit 1 (E2-4 class): the project config sits in a folder a cloned repo supplies, so a link planted at the file or at a folder above it would send the read, the .bak
   // copy and the write outside the project. Every project path this run touches is pinned to its literal location BEFORE anything is read or written (the check lives in
@@ -168,7 +168,7 @@ async function main() {
     console.error(`FAIL ${p}: ${text}; nothing was written`);
     process.exitCode = 1;
   };
-  const writeLvl = readPath === null ? cwd : (hit && hit.dir);
+  const writeLvl = readPath === null ? hit.root : (hit && hit.dir); // a new config goes under the project root the walk found (57f3-b), never a folder above it
   // 29ny (CF-ID-1): the project config's identity is taken by its pin, BEFORE the name is resolved again; the read below compares the opened file with it. The global
   // config is the user's own file and has no pin (its read follows a link, as before).
   let readPin = null;

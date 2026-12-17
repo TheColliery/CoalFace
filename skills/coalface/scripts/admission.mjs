@@ -19,7 +19,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { DEFAULTS } from './machine-reading.mjs';
+
+// The one project walk (project-walk.cjs), the same one the conductor hook and configure.mjs ask.
+const { projectLevels } = createRequire(import.meta.url)('./project-walk.cjs');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const READER = path.join(HERE, 'machine-reading.mjs');
@@ -108,16 +112,11 @@ function candidatesFor(dir) {
   ];
 }
 
-// Walk up from cwd, nearest level first, stopping at home (home's config is the GLOBAL one). { file, dir } or nulls.
-export function findProjectFile({ cwd, home }) {
-  const stopAt = physical(home);
-  let dir = physical(cwd);
-  for (let i = 0; i < 40; i++) {
-    if (dir === stopAt) break;
+// The project config the walk chooses: the folders come from projectLevels (project-walk.cjs), nearest first, the candidate order of each level as the
+// hook has it. { file, dir } or nulls. Home's own config is the GLOBAL one and is never a level.
+export function findProjectFile({ cwd, home, projectDir = null }) {
+  for (const dir of projectLevels({ cwd, home, projectDir }).levels) {
     for (const c of candidatesFor(dir)) if (fs.existsSync(c)) return { file: c, dir };
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
   }
   return { file: null, dir: null };
 }
@@ -149,9 +148,9 @@ export function thresholdsFrom({ globalCfg = null, projectCfg = null } = {}) {
 }
 
 // The whole read: the thresholds the reader will run with, and the project file the walk chose (null when none).
-export function readThresholds({ cwd = process.cwd(), home = os.homedir() } = {}) {
+export function readThresholds({ cwd = process.cwd(), home = os.homedir(), projectDir = process.env.CLAUDE_PROJECT_DIR } = {}) {
   const globalCfg = readConfig(path.join(home, '.claude', '.coalface.json'));
-  const hit = findProjectFile({ cwd, home });
+  const hit = findProjectFile({ cwd, home, projectDir });
   const projectPin = hit.file && fs.existsSync(hit.file) ? pinProjectFile(hit.dir, hit.file) : null; // the identity is taken by the pin
   const projectCfg = projectPin ? readConfig(hit.file, projectPin) : null;
   return { ...thresholdsFrom({ globalCfg, projectCfg }), file: hit.file };
