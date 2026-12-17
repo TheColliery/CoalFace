@@ -7,7 +7,7 @@
 //     reads hold process.env without gitEnv().
 // scripts/secret-scan.test.mjs carried a second pin (d0db994d) until 09b: the canon's `.github` source moved it to a0319dcd, which builds every child environment
 // from named keys and reads clean with no pin (measured: dropping the pin left 0 findings in that file), so the pin came out with the copy.
-// Every other file reads clean with no pin, among them scripts/secret-gate.test.mjs (bfc2eb4d), release-notes.mjs (eaa72db7),
+// Every other file reads clean with no pin, among them scripts/secret-gate.test.mjs (287db943), release-notes.mjs (eaa72db7),
 // release-notes.test.mjs (fb7bb9c3) and verify-release-shape.test.mjs (c17d2f86).
 import fs from 'node:fs';
 import path from 'node:path';
