@@ -111,6 +111,14 @@ test('runPinned returns the top-level names of a passing file, which wave-run ke
   assert.deepEqual(names, ['first', 'second']);
 });
 
+test('runPinned hands its child no GIT_* name, whatever env the caller passes (a GIT_DIR from a linked worktree hook re-points a fixture at the real repository)', async (t) => {
+  const dir = scratch(t);
+  plant(dir, 'gitname.test.mjs', "import assert from 'node:assert/strict';\ntest('no git name', () => {\n  assert.equal(process.env.GIT_DIR, undefined);\n  assert.equal(process.env.git_index_file, undefined);\n});\n");
+  const env = { ...process.env, GIT_DIR: 'C:/planted', git_index_file: 'C:/planted/index' };
+  const { result } = await runPinned({ file: 'gitname.test.mjs', cwd: dir, env, heapMb: 512, fileTimeoutMs: 30000, deadlineMs: 60000 });
+  assert.equal(result.status, STATUS.PASS, result.detail || '');
+});
+
 test('an invalid manifest stops the run before any child starts (exit 1, the problems named)', async (t) => {
   const dir = scratch(t);
   plant(dir, 'a.test.mjs', GOOD);

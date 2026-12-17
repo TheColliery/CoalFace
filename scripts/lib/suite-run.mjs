@@ -88,7 +88,7 @@ function killTree(child) { // wave-run.mjs does not export its own; the same two
 export function runPinned({ file, cwd, env = process.env, heapMb, fileTimeoutMs, deadlineMs, fileClockMs }) {
   return new Promise((resolve) => {
     const startedAt = Date.now(); // 29ix: the file's own wall time, a cut file included (it exits through finish below)
-    const syncEnv = withStdoutSync(env);
+    const syncEnv = withStdoutSync(testChildEnv(env)); // the GIT_* family is stripped here too, so no caller can hand a test file one (testing.md; 57f3-a)
     const childEnv = { ...syncEnv, NODE_OPTIONS: nodeOptionsWithHeap(syncEnv.NODE_OPTIONS, heapMb) };
     delete childEnv.NODE_TEST_CONTEXT; // a parent runner's variable switches a nested `node --test` to a binary format with no TAP
     const child = spawn(process.execPath, ['--test', '--test-reporter=tap', `--test-timeout=${fileTimeoutMs}`, '--test-force-exit', file], {
