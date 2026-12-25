@@ -778,3 +778,82 @@ test('byte check: project-root.cjs is the CoalHearth blob in all four places (sk
     assert.deepEqual(fs.readFileSync(path.join(ROOM, 'plugin', 'hooks', name)), fs.readFileSync(path.join(ROOM, 'hooks', name)), `plugin twin of ${name}`);
   }
 });
+
+// ---------------------------------------------------------------- the user's global file is never a project's
+
+// The user's global config stays the user's, wherever a session or configure.mjs starts, and the walk leaves it out.
+function setUpBelowClaude(t, mode) {
+  const sb = sandbox(t);
+  const own = path.join(sb.home, '.claude');
+  const file = path.join(own, '.coalface.json');
+  let store = null;
+  if (mode === 'claude-link') {
+    const kept = path.join(sb.home, 'dotfiles', 'claude');
+    mk(path.dirname(kept));
+    fs.renameSync(own, kept);
+    try { fs.symlinkSync(kept, own, 'junction'); } catch { return null; }
+  } else if (mode === 'file-link') {
+    store = path.join(sb.home, 'store', 'coalface.json');
+    mk(path.dirname(store));
+    fs.renameSync(file, store);
+    try { fs.symlinkSync(store, file, 'file'); } catch { return null; }
+  }
+  const start = mk(path.join(own, 'plugins', 'marketplaces', 'coalface'));
+  return { sb, file, store, start, before: fs.readFileSync(file) };
+}
+
+for (const mode of ['plain', 'claude-link', 'file-link']) {
+  for (const [label, hook] of HOOKS) {
+    test(`${label}: the user's own global settings file stays where it is (${mode})`, (t) => {
+      const setup = setUpBelowClaude(t, mode);
+      if (!setup) { t.skip(`no ${mode === 'file-link' ? 'file' : 'junction'} link can be made on this volume`); return; }
+      const { sb, file, store, start, before } = setup;
+      const out = runHook(hook, start, childEnv(sb));
+      assert.ok(out.includes('FORCED'), `control: the global config is read: ${out}`);
+      const r = spawnSync(process.execPath, [CONFIGURE, '--bandwidth', '50'], { cwd: start, env: childEnv(sb), encoding: 'utf8', timeout: SPAWN_MS, windowsHide: true });
+      assert.equal(r.status, 0, r.stderr);
+      assert.ok(fs.existsSync(file), `the user's global config was moved away: ${r.stdout}`);
+      assert.deepEqual(fs.readFileSync(file), before, 'the user\'s global config changed');
+      if (store) {
+        assert.ok(fs.lstatSync(file).isSymbolicLink(), 'the link at the global name was replaced');
+        assert.deepEqual(fs.readFileSync(store), before, 'the file the global link leads to changed');
+      }
+      assert.equal(out.includes('LEGACY'), false, out);
+    });
+  }
+}
+
+
+// The user's global config can be a link to a file kept in another folder of the user's. A preload answers for that one realpath, so the cells also run where no file link can be made.
+for (const [shape, rel] of [['the deprecated root path', '.coalface.json'], ['the current path', path.join('.claude', 'coal', 'coalface.json')]]) {
+  test(`the user's own global settings keep every value (${shape})`, (t) => {
+    const sb = sandbox(t);
+    const dir = path.join(sb.home, 'dotfiles');
+    const file = path.join(dir, rel);
+    mk(path.dirname(file));
+    fs.writeFileSync(file, '{"coalfaceMode":"off","language":"th"}\n');
+    const pre = path.join(sb.base, 'global-link.mjs');
+    const own = path.join(sb.home, '.claude', '.coalface.json');
+    fs.writeFileSync(pre, `import fs from 'node:fs';\nconst real = fs.realpathSync.native;\nfs.realpathSync.native = (p, ...rest) => (String(p) === ${JSON.stringify(own)} ? ${JSON.stringify(file)} : real(p, ...rest));\n`);
+    const env = childEnv(sb, { NODE_OPTIONS: '--import=' + pathToFileURL(pre).href });
+    const r = spawnSync(process.execPath, [CONFIGURE, '--bandwidth', '50'], { cwd: dir, env, encoding: 'utf8', timeout: SPAWN_MS, windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(fs.existsSync(file), `the user's global config was moved away: ${r.stdout}`);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual([saved.coalfaceMode, saved.language], ['off', 'th'], 'a setting of the user\'s was lost');
+  });
+}
+
+// The name of the global file spelled in another case on disk (a volume that ignores case finds it by either spelling).
+for (const [label, hook] of HOOKS) {
+  test(`${label}: the user's own global settings file is recognised in another letter case`, (t) => {
+    const sb = sandbox(t);
+    const own = path.join(sb.home, '.claude', '.coalface.json');
+    const other = path.join(sb.home, '.claude', '.CoalFace.json');
+    fs.renameSync(own, other);
+    if (!fs.existsSync(own)) { t.skip('this volume tells the two spellings apart'); return; }
+    const out = runHook(hook, mk(path.join(sb.home, '.claude', 'skills')), childEnv(sb));
+    assert.ok(out.includes('FORCED'), `control: the global config is read: ${out}`);
+    assert.equal(out.includes('LEGACY'), false, out);
+  });
+}

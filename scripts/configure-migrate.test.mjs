@@ -11,7 +11,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { gitEnv } from './lib/git-env.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOM = path.resolve(HERE, '..');
@@ -168,7 +167,6 @@ test('leg B (root .coalface.json, no change): the migration moves the legacy con
   assert.equal(fs.existsSync(legacy), false, `the legacy config is still at its name: ${show(r)}`);
   assert.equal(fs.readFileSync(bak, 'utf8'), LEGACY_BODY, 'the backup does not hold the legacy bytes');
   assert.ok(r.stdout.includes('Migrated the project config') && r.stdout.includes(bak) && r.stdout.includes('no earlier backup'), `the migration line does not name the backup: ${show(r)}`);
-  assert.equal(r.stdout.includes('tracked by git'), false, 'an untracked legacy file is not described as tracked');
 });
 
 test('W-c1: bytes appended to the legacy config inside the migration window are kept, and named when the new config lacks them', (t) => {
@@ -234,20 +232,97 @@ test('a backup that cannot be read back is said to be unchecked: the run exits 1
   assert.equal(r.stdout.includes('Successfully updated') || r.stdout.includes('Migrated'), false, `a success line was printed for an unchecked backup: ${show(r)}`);
 });
 
-test('a legacy config that git tracks is named as a deletion to commit, and the backup as the user\'s', (t) => {
-  if (spawnSync('git', ['--version'], { encoding: 'utf8', env: gitEnv(process.env) }).status !== 0) {
-    t.skip('git is not on this box, so the tracked-file line cannot be shown here');
-    return;
+test('after a migration the run says, once and with a condition, how to commit the removal and whose the backup is', (t) => {
+  for (const [shape, rel] of SHAPES) {
+    const s = sandbox(t);
+    const legacy = path.join(s.proj, rel);
+    const bak = legacy + '.bak';
+    fs.mkdirSync(path.dirname(legacy), { recursive: true });
+    fs.writeFileSync(legacy, LEGACY_BODY);
+    const r = runConfigure(s, legacy, null);
+    assert.equal(r.status, 0, `${shape}: ${show(r)}`);
+    const line = `If git tracks ${legacy}, commit its removal (in that file's folder: git add -A -- .coalface.json). ${bak} is yours to keep or delete.`;
+    assert.equal(r.stdout.split(line).length - 1, 1, `${shape}: the condition line is not printed exactly once: ${show(r)}`);
   }
+});
+
+// ---------------------------------------------------------------- a migration runs in one process
+
+// Wraps every starter of node:child_process and appends "<name> <first argument>" to the record named by CF_CHILD_RECORD. syncBuiltinESMExports
+// makes a NAMED import see the wrapped functions too, so a named import is recorded too.
+const CHILD_RECORD_PRELOAD = [
+  "import cp from 'node:child_process';",
+  "import fs from 'node:fs';",
+  "import { syncBuiltinESMExports } from 'node:module';",
+  'const record = process.env.CF_CHILD_RECORD;',
+  "for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync', 'fork']) {",
+  '  const orig = cp[name];',
+  '  cp[name] = function recorded(...args) {',
+  "    fs.appendFileSync(record, `${name} ${String(args[0])}\\n`);",
+  '    return orig.apply(this, args);',
+  '  };',
+  '}',
+  'syncBuiltinESMExports();',
+  '',
+].join('\n');
+
+test('a migration runs in one process', (t) => {
+  for (const [shape, rel] of SHAPES) {
+    const s = sandbox(t);
+    const legacy = path.join(s.proj, rel);
+    fs.mkdirSync(path.dirname(legacy), { recursive: true });
+    fs.writeFileSync(legacy, LEGACY_BODY);
+    const preload = path.join(s.root, 'child-record-preload.mjs');
+    fs.writeFileSync(preload, CHILD_RECORD_PRELOAD);
+    const record = path.join(s.root, 'children.txt');
+    const r = spawnSync(process.execPath, ['--max-old-space-size=256', '--import', pathToFileURL(preload).href, CONFIGURE, '--bandwidth', '50'], {
+      cwd: s.proj, encoding: 'utf8', timeout: TIMEOUT_MS, killSignal: 'SIGKILL',
+      env: childEnv(s.home, { CF_CHILD_RECORD: record }),
+    });
+    assert.equal(r.status, 0, `${shape}: ${show(r)}`);
+    assert.match(r.stdout, /Migrated the project config/, `${shape}: the migration did not run: ${show(r)}`);
+    assert.equal(fs.existsSync(record) ? fs.readFileSync(record, 'utf8') : '', '', `${shape}: the child record is not empty`);
+  }
+});
+
+test('control: the child record is not empty when a program is started', (t) => {
+  const s = sandbox(t);
+  const probe = path.join(s.root, 'named-import.mjs');
+  fs.writeFileSync(probe, "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, ['-v']);\n");
+  const preload = path.join(s.root, 'child-record-preload.mjs');
+  fs.writeFileSync(preload, CHILD_RECORD_PRELOAD);
+  const record = path.join(s.root, 'children.txt');
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, probe], {
+    cwd: s.proj, encoding: 'utf8', timeout: TIMEOUT_MS, killSignal: 'SIGKILL',
+    env: childEnv(s.home, { CF_CHILD_RECORD: record }),
+  });
+  assert.equal(r.status, 0, show(r));
+  const lines = fs.readFileSync(record, 'utf8').split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, `the control did not record its one program: ${lines.join(' | ')}`);
+  assert.match(lines[0], /^spawnSync /);
+});
+
+// ---------------------------------------------------------------- the whole output of a plain migration
+
+test('a plain migration prints exactly its four lines, in order, with stderr empty, and holds the new home and the backup', (t) => {
   const s = sandbox(t);
   const legacy = path.join(s.proj, '.coalface.json');
+  const bak = legacy + '.bak';
+  const home = path.join(s.proj, '.claude', 'coal', 'coalface.json');
   fs.writeFileSync(legacy, LEGACY_BODY);
-  const probeEnv = gitEnv(childEnv(s.home, {}));
-  spawnSync('git', ['init', '-q'], { cwd: s.proj, env: probeEnv, encoding: 'utf8' });
-  spawnSync('git', ['add', '--', '.coalface.json'], { cwd: s.proj, env: probeEnv, encoding: 'utf8' });
   const r = runConfigure(s, legacy, null);
   assert.equal(r.status, 0, show(r));
-  assert.ok(r.stdout.includes('tracked by git') && r.stdout.includes('commit'), `stdout does not say to commit the removal: ${show(r)}`);
+  const expected = [
+    `Migrated the project config to ${home}; the old file is kept as ${bak} (no earlier backup).`,
+    `If git tracks ${legacy}, commit its removal (in that file's folder: git add -A -- .coalface.json). ${bak} is yours to keep or delete.`,
+    `Successfully updated configuration in: ${home}`,
+    JSON.stringify({ coalfaceMode: 'auto', bandwidth: 50 }, null, 2),
+    '',
+  ].join('\n');
+  assert.equal(r.stdout, expected, show(r));
+  assert.equal(r.stderr, '', 'a plain migration writes to stderr');
+  assert.deepEqual(JSON.parse(fs.readFileSync(home, 'utf8')), { coalfaceMode: 'auto', bandwidth: 50 });
+  assert.equal(fs.readFileSync(bak, 'utf8'), LEGACY_BODY, 'the backup does not hold the legacy bytes');
 });
 
 test('a legacy config another writer moved away during the run is named as no longer at its path, never as kept: the run exits 1 and prints no success line', (t) => {
