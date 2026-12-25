@@ -223,12 +223,15 @@ function walkProject(ownAgentDir, probeStrays) {
     const walk = projectLevels({ cwd: process.cwd(), home: os.homedir(), projectDir: process.env.CLAUDE_PROJECT_DIR });
     out.root = walk.root;
     out.outside = walk.outside;
+    // The user's global settings file is never a project's. Only the deprecated shapes are moved, so only they are left out; a file at the current path is edited in place.
+    const own = path.join(os.homedir(), '.claude', '.coalface.json');
+    const ownNames = [physical(own), path.join(physical(path.dirname(own)), path.basename(own))]; // the file it leads to, and its place in the real folder
     for (const dir of walk.levels) {
       if (probeStrays) {
         for (const s of strayPathsFor(dir, ownAgentDir)) if (fs.existsSync(s)) out.strays.push(s);
       }
       for (const c of candidatesFor(dir, ownAgentDir)) {
-        if (fs.existsSync(c.file)) { out.file = c.file; out.legacy = c.legacy; out.dir = dir; return out; }
+        if (!(c.legacy && ownNames.includes(c.file)) && fs.existsSync(c.file)) { out.file = c.file; out.legacy = c.legacy; out.dir = dir; return out; }
       }
     }
   } catch {}

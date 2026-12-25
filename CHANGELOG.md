@@ -4,6 +4,20 @@ All notable changes to CoalFace are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.15.25] - 2026-12-25
+
+A security fix: update now, on every system
+
+### Security
+This release addresses three security faults. Update now, on every system. We know of no use of them.
+
+If you run a script from a clone of this repository, update the clone too: updating the installed plugin does not change it.
+
+### Changed
+- When an old config is moved, the run says how to commit the old file's removal if git tracks it.
+- A settings file that is not valid UTF-8 is refused by name: nothing is written and the run exits 1.
+- Your own global settings file stays where it is.
+
 ## [0.15.24] - 2026-12-18
 
 Outside your home folder, a folder above counts only with a .git of yours

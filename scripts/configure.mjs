@@ -34,26 +34,12 @@
 //     or a deletion.
 import fs from 'node:fs';
 import os from 'node:os';
+import { isUtf8 } from 'node:buffer';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONFIG_SCHEMA, validateValue } from './lib/config-schema.mjs';
 import { parseJsonc } from './lib/jsonc.mjs';
 import { mkdirRepoParents, writeFileAtomic, refuseIfReadOnly, RepoWriteRefused, readConfigBounded, readConfigBoundedBuffer } from './lib/repo-fs.mjs';
-import { execFileSync } from 'node:child_process';
-import { gitEnv } from './lib/git-env.mjs';
-
-// BB-533: does git track this file? Asked from the file's own folder, with every GIT_* variable stripped and a timeout. Git absent or the probe failing
-// means false, so no sentence is added. It is read BEFORE the move: after it the name no longer exists.
-function trackedByGit(file) {
-  try {
-    const stripped = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-    const env = gitEnv(stripped);
-    execFileSync('git', ['ls-files', '--error-unmatch', '--', path.basename(file)], { cwd: path.dirname(file), env, timeout: 10000, stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -214,6 +200,11 @@ async function main() {
   if (readPath !== null) {
     try {
       firstBytes = readConfigBoundedBuffer(readPath, readPin); // 29ny: a project read compares with the identity its pin took (null for the global config)
+      if (!isUtf8(firstBytes)) {
+        console.error(`FAIL ${readPath}: it is not valid UTF-8, so it was not rewritten or moved -- save that file as UTF-8 and re-run; nothing was written`);
+        process.exitCode = 1;
+        return;
+      }
       let content = firstBytes.toString('utf8');
       if (readIsLegacy) legacySnapshot = content;
       if (content.charCodeAt(0) === 0xfeff) content = content.slice(1);
@@ -328,7 +319,6 @@ async function main() {
         process.exitCode = 1;
         return;
       }
-      const tracked = trackedByGit(readPath);
       // 29ng (N): the legacy file's mode is read BEFORE the move, for the one success line. An unreadable mode says nothing; it is never a guess.
       let legacyReadOnly; // set on both paths below: an unreadable mode is false, a read mode is the test (29ng F3)
       try { legacyReadOnly = (fs.lstatSync(readPath).mode & 0o222) === 0; } catch { legacyReadOnly = false; }
@@ -369,7 +359,7 @@ async function main() {
       } else {
         const bakNote = bakProbeCode !== null ? ` (could not check for an earlier backup: ${bakProbeCode})` : hadBak ? ' (replaced an earlier backup)' : ' (no earlier backup)';
         console.log(`Migrated the project config to ${writePath}; the old file is kept as ${bak}${bakNote}${legacyReadOnly ? ', read-only as it was' : ''}.`);
-        if (tracked) console.log(`${readPath} is tracked by git: commit its removal (git add -A -- ${readPath}). ${bak} is untracked and yours to keep or delete.`);
+        console.log(`If git tracks ${readPath}, commit its removal (in that file's folder: git add -A -- .coalface.json). ${bak} is yours to keep or delete.`);
       }
     }
     if (hadComments) {

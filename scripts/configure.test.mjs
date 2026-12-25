@@ -569,3 +569,59 @@ test('17c E1 configure: the .bak of a malformed config is given the MODE of the 
   const seen = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(Number);
   assert.deepEqual(seen, [want, want], `the .bak (first) and the rewritten config (second) must each be given the config mode: ${seen}`);
 });
+
+// A settings file whose bytes are not UTF-8 is not read as text: configure refuses it by name before it makes any text of it, so nothing
+// is rewritten, moved or backed up. Covers the live project config, a root legacy config, a nested legacy config and the global one.
+const BAD_UTF8 = Buffer.concat([Buffer.from('{"language":"th","note":"caf'), Buffer.from([0xe9]), Buffer.from('"}\n')]);
+function listTree(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      out.push(p);
+      if (e.isDirectory()) walk(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+const UTF8_CASES = [
+  ['a live project config', (proj) => path.join(proj, '.claude', 'coal', 'coalface.json'), []],
+  ['a root legacy config', (proj) => path.join(proj, '.coalface.json'), []],
+  ['a nested legacy config', (proj) => path.join(proj, '.claude', '.coalface.json'), []],
+  ['the global config', (proj, home) => path.join(home, '.claude', '.coalface.json'), ['--global']],
+];
+for (const [label, locate, extra] of UTF8_CASES) {
+  test(`a settings file that is not valid UTF-8 is refused by name: nothing is rewritten, moved or backed up (${label})`, (t) => {
+    const { home, project: made } = sandbox();
+    const project = fs.realpathSync.native(made); // the refusal names the real path, and the temp folder can be reached by another name
+    t.after(() => { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(project, { recursive: true, force: true }); });
+    const file = locate(project, home);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, BAD_UTF8);
+    const before = listTree(home).concat(listTree(project)).sort();
+    const r = run([...extra, '--bandwidth', '50'], { cwd: project, home });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(`FAIL ${file}: it is not valid UTF-8`), `the refusal does not name the file: ${r.stderr}`);
+    assert.deepEqual(fs.readFileSync(file), BAD_UTF8, 'the file changed');
+    assert.deepEqual(listTree(home).concat(listTree(project)).sort(), before, 'a backup or a new file appeared');
+  });
+}
+
+for (const [label, body] of [
+  ['Thai text', Buffer.from('{"language":"th","note":"ภาษาไทย"}\n', 'utf8')],
+  ['a byte order mark', Buffer.from('\uFEFF{"language":"th","note":"ภาษาไทย"}\n', 'utf8')],
+]) {
+  test(`a valid UTF-8 settings file with ${label} is still read and rewritten (control)`, (t) => {
+    const { home, project } = sandbox();
+    t.after(() => { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(project, { recursive: true, force: true }); });
+    const file = path.join(project, '.claude', 'coal', 'coalface.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+    const r = run(['--bandwidth', '50'], { cwd: project, home });
+    assert.equal(r.status, 0, r.stderr);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(saved.note, 'ภาษาไทย');
+    assert.equal(saved.bandwidth, 50);
+  });
+}
