@@ -593,7 +593,8 @@ const UTF8_CASES = [
 ];
 for (const [label, locate, extra] of UTF8_CASES) {
   test(`a settings file that is not valid UTF-8 is refused by name: nothing is rewritten, moved or backed up (${label})`, (t) => {
-    const { home, project } = sandbox();
+    const { home, project: made } = sandbox();
+    const project = fs.realpathSync.native(made); // the refusal names the real path, and the temp folder can be reached by another name
     t.after(() => { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(project, { recursive: true, force: true }); });
     const file = locate(project, home);
     fs.mkdirSync(path.dirname(file), { recursive: true });
