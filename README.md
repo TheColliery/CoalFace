@@ -105,7 +105,8 @@ git clone https://github.com/TheColliery/CoalFace.git --depth 1
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.gemini\config\skills\coalface" | Out-Null
 Copy-Item -Recurse -Force CoalFace/skills/coalface/* "$env:USERPROFILE\.gemini\config\skills\coalface"
 # — or per-project: copy into <your-repo>\.agents\skills\coalface instead
-Remove-Item -Recurse -Force CoalFace   # optional cleanup
+# optional cleanup
+Remove-Item -Recurse -Force CoalFace
 ```
 
 Same steps on macOS and Linux:
@@ -116,7 +117,8 @@ git clone https://github.com/TheColliery/CoalFace.git --depth 1
 mkdir -p "$HOME/.gemini/config/skills/coalface"
 cp -R CoalFace/skills/coalface/. "$HOME/.gemini/config/skills/coalface/"
 # — or per-project: copy into <your-repo>/.agents/skills/coalface instead
-rm -rf CoalFace   # optional cleanup
+# optional cleanup
+rm -rf CoalFace
 ```
 
 Start a new Antigravity session; `coalface` appears in the skills list, and `/coalface` convenes it manually. The clone takes the default branch, which is what the Claude Code plugin updater tracks and where a version bump publishes; a Release tag is the announcement, not a pin.

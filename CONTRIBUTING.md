@@ -17,12 +17,15 @@ CoalFace is the fan-out discipline of the [TheColliery](https://github.com/TheCo
 CoalFace is **zero-dependency** (Node.js built-ins only). No `npm install` and no `package.json`—the gates run directly:
 
 ```bash
-node scripts/build-plugin.mjs   # regenerate plugin/ from source
-node scripts/verify.mjs         # gate: files · manifest/marketplace · description-length caps ·
-                                 #   factory config vs schema · lib imports · dist-sync (both
-                                 #   directions) · version pins · config-key drift (CWK-060) ·
-                                 #   pointer drift (CWK-079)
-node scripts/test.mjs           # zero-dependency test suite (node --test, explicit file list)
+# regenerate plugin/ from source
+node scripts/build-plugin.mjs
+# gate: files · manifest/marketplace · description-length caps ·
+#   factory config vs schema · lib imports · dist-sync (both
+#   directions) · version pins · config-key drift (CWK-060) ·
+#   pointer drift (CWK-079)
+node scripts/verify.mjs
+# zero-dependency test suite (node --test, explicit file list)
+node scripts/test.mjs
 ```
 
 CI runs the same two gates (`verify` → `test`) on Linux/Windows/macOS—deliberately **without** a build step, so a stale committed `plugin/` fails loud instead of being silently rebuilt. CI also runs a `skill-pin` check, part of the required `all-green` result, that fails when the SkillEvaluator image digest is not the one released with the pinned workflow version; Dependabot does not move that pin, since `.github/dependabot.yml` ignores that dependency (a named divergence in the file), so the pin is moved only by the mover below. Move it with `node scripts/skill-evaluator-pin.mjs --move vX.Y.Z` once an upstream release has left the Dependabot cooldown (`default-days` in `.github/dependabot.yml`). The mover reads that release over public HTTPS and rewrites, in `.github/workflows/skill-checks.yml`, the `uses:` commit (the release tag's commit, with its `# vX.Y.Z` comment) and the `image:` digest together, from the release's own bundle. It writes nothing unless every check passes; on a refusal it prints one `FAIL skill-evaluator move:` line per reason and exits 1. The reasons: the release, its bundle, its `release.json` or the tag commit cannot be read; `release.json` is malformed, or the bundle is not its pair; the release is a draft or a prerelease, or its flags are not readable as false; the release's `published_at` is not a date; the release is inside the cooldown, or the cooldown cannot be read (the cooldown is the `default-days` of the github-actions entry in `dependabot.yml`, read as `../dependabot.yml` relative to the workflow file's own folder: for the default workflow, `.github/dependabot.yml`); `evaluate-skills.yml` differs at the tag commit and at `workflow_ref`, or cannot be read at either; the caller has no `uses:` or `image:` line, or more than one; the planned file would not pass the bare check; the workflow file cannot be read (`cannot read <file>`); the file cannot be written (`cannot write <file> (<code>); the file is unchanged`). A version that is not X.Y.Z is a usage error, not a refusal: the mover exits 64 and prints one line to stderr naming the version it was given, with no FAIL line. A cooldown refusal means waiting for the release to age, never editing the pin by hand. Commit the result on a branch and open a pull request, never a push to `main`; read the `skill-checks` run on that pull request before merging. The bare check, `node scripts/skill-evaluator-pin.mjs` with no `--move`, reads public upstream files over the network and changes nothing. A separate `front-door-links` workflow fetches every outward link of the front-door docs (README, SECURITY, CONTRIBUTING and the like) when one of them changes and weekly; run it locally with `node scripts/front-door-links.mjs README.md SECURITY.md`. An advisory `skill-checks` workflow (NVIDIA SkillEvaluator Tier 1) runs on pull requests (or by hand), not on a push to `main`: a named divergence whose reason is in the workflow file; it is advisory, not a required check.
